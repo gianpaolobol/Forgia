@@ -44,3 +44,5 @@ Segue la versione **1.1.0** (`LINEE_GUIDA.md`).
 - 2026-11-28 [Codex] F09 recupero persistente agente/control: 1/1 PASS ripetuto 3 volte, Node22, 2 DB disco e HTTP sintetico. Gate fisici e provider aperti, nessuna CI.
 
 - 2026-11-28 [Codex] Runner reale alternativo Ollama: preflight LR1–LR6 6/6 Node22, trasporti sintetici incluso HTTP locale; LA6–LA7 predisposti, non eseguiti. Provider reale e gate V1 ancora aperti.
+
+- 2026-11-28 [Codex] ORC1–ORC4 4/4 dopo correzione catalogo–registro, baseline 1/4; Node22 fixture sintetiche, gate live invariati.

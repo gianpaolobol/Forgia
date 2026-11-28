@@ -1,3 +1,4 @@
+import {validateModel} from './modelRegistry.ts';
 const api = 'https://openrouter.ai/api/v1';
 type Transport = (url: string, init?: RequestInit) => Promise<Response>;
 type Entry = Record<string, unknown>;
@@ -60,8 +61,8 @@ export async function openRouterCatalog(transport: Transport = fetch, signal?: A
   for (const {id} of models) counts.set(id, (counts.get(id) ?? 0) + 1);
   return models.flatMap(model => {
     const {id, pricing, context_length, supported_parameters} = model;
-    if (typeof id !== 'string' || !/^[a-z0-9._-]+\/[a-z0-9._-]+:free$/i.test(id) ||
-      counts.get(id) !== 1 || !freeModelPricing(pricing)) return [];
+    try { validateModel('openrouter', id); } catch { return []; }
+    if (counts.get(id) !== 1 || !freeModelPricing(pricing)) return [];
     const architecture = object(model.architecture);
     return [{
       id,
