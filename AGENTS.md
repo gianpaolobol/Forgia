@@ -58,3 +58,7 @@ Il candidato cumulativo conserva le istruzioni specifiche di Gemini precedenti a
 
 ## [Codex] Direttiva del titolare — 2026-11-28, build finali
 Applicare la direttiva esplicita del titolare anche prima della sincronizzazione delle linee guida canoniche v1.2.0 (registro, branch docs/build-finali-protocollo-20261128). Completare macroblocchi, test locali gratuiti, regressioni, sicurezza, revisione incrociata e correzioni prima del freeze SHA/lockfile/backup/evidenze. Verificare quota effettiva e autorizzazioni; una sola build finale per piattaforma/candidato, riusare artefatti identici, evitare CI/build/deploy duplicati. Le eccezioni native richiedono blocco concreto senza alternativa locale, motivazione e quota gratuita verificata. Non aprire/aggiornare PR con workflow native-test automatico prima della qualifica; checkpoint su branch isolati. Non cambiare la copia sincronizzata LINEE_GUIDA.md né avviare sincronizzazione a pagamento. Collaudo fisico, firma e store gate restano obbligatori; nessun costo o pubblicazione non autorizzata.
+
+
+## [Codex] Rettifica: produttività reale e build finali — 2026-11-28
+Recepisce il mandato esplicito del titolare e il capitolo 10 della copia canonica v1.2.0 predisposta sul candidato. In modalità C non avviare build di collaudo a ogni delta; prima lotti completi, test gratuiti, revisione, freeze e quote/autorizzazioni. Le metriche distinguono implementato, integrato e uso reale documentato; il report CLI non prova autenticità delle evidenze né sostituisce RV-01. Nessuna promozione automatica o pubblicazione.

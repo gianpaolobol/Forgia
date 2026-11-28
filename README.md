@@ -1,7 +1,7 @@
 # Forgia
 
 <!-- inizio-riquadro-linee-guida -->
-> **Linee guida v1.1.0** — Questo progetto segue le linee guida comuni dei progetti di Gian Paolo Franceschini: leggi prima [`LINEE_GUIDA.md`](LINEE_GUIDA.md), poi [`AGENTS.md`](AGENTS.md) e [`STATO.md`](STATO.md).
+> **Linee guida v1.2.0** — Questo progetto segue le linee guida comuni dei progetti di Gian Paolo Franceschini: leggi prima [`LINEE_GUIDA.md`](LINEE_GUIDA.md), poi [`AGENTS.md`](AGENTS.md) e [`STATO.md`](STATO.md).
 <!-- fine-riquadro-linee-guida -->
 
 > **Copyright © 2026 Gian Paolo Franceschini — All rights reserved for original proprietary contributions.** See [LICENSE.md](LICENSE.md). Third-party licenses and GitHub's permitted platform uses remain applicable.
@@ -204,3 +204,7 @@ Il file privato `sqlite-loopback/jobs-required` viene scritto dopo la migrazione
 
 ### Continuità autorizzazioni durante l'esecuzione (candidato)
 Il gateway protetto verifica l'identità della directory e di auth-required e la coerenza dello snapshot accounts.json ad ogni controllo. Ruotare accounts.json con sostituzione atomica nella stessa directory privata. Non sostituire la directory o il marker a processo attivo. In caso di anomalia arrestare tutti i writer, riconciliare offline le autorizzazioni e i job incerti, verificare le quote prima del riavvio. Il controllo non impedisce un rollback coerente dopo riavvio o modifiche da un attore privilegiato; ACL Windows e collaudo HTTP cumulativo ancora aperti.
+
+
+### Produttività per funzionalità (candidato)
+`npm run portfolio:productivity -- manifest.json` produce un report locale senza rete. Schema ed esempio: [manifest](docs/evidence/2026-11-28-productivity-report.md). Il conteggio `usableDocumented` è solo riconciliazione dichiarata, non verifica indipendente; non autorizza build o pubblicazione.

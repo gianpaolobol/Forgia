@@ -25,7 +25,7 @@ non pubblicata
 - Offre agli altri: Gateway AI gratuito multi-fornitore (`server/providers.ts`, `server/gateway.ts`)
 
 ## Linee guida
-Segue la versione **1.1.0** (`LINEE_GUIDA.md`).
+Segue la versione **1.2.0** (`LINEE_GUIDA.md`).
 
 ## Registro aggiornamenti
 - 2026-11-26 [Claude] Prima compilazione dai contenuti del repository; le voci "da confermare" vanno verificate.
@@ -50,3 +50,5 @@ Segue la versione **1.1.0** (`LINEE_GUIDA.md`).
 - 2026-11-28 [Codex] JC1–JC6: 6/6 due volte su Node22/SQLite reale; marker jobs-required impedisce reimport da snapshot queued dopo perdita isolata del DB. Gate HTTP/Node24/provider/dispositivi/RV-01 aperti.
 
 - 2026-11-28 [Codex] AC1–AC6 6/6 due volte (base 2/6): continuità directory/marker auth live, lettura snapshot limitata, revoca. Linux Node22, prova componente; nessun nuovo gate V1 chiuso.
+
+- 2026-11-28 [Codex] CLI produttività P1–P7 7/7 Node22; snapshot linee guida v1.2.0 sul candidato, non main; nessun nuovo gate V1 chiuso.

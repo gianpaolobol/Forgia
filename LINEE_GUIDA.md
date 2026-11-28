@@ -1,5 +1,5 @@
-<!-- linee-guida-versione: 1.1.0 -->
-# Linee guida dei progetti di Gian Paolo Franceschini — v1.1.0
+<!-- linee-guida-versione: 1.2.0 -->
+# Linee guida dei progetti di Gian Paolo Franceschini — v1.2.0
 
 > **Questo è il primo documento da leggere** in qualsiasi repository di Gian, per persone e per AI (ChatGPT/Codex, Claude, Gemini, Copilot e qualsiasi altro agente).
 > L'originale vive in `gianpaolobol/registro-delle-idee/LINEE_GUIDA.md`. Nei singoli repository c'è una **copia sincronizzata automaticamente**: non modificarla lì, perché verrebbe sovrascritta. Le modifiche si fanno solo nell'originale.
@@ -123,3 +123,10 @@ Ogni giorno il giro aggiorna anche `Master-Vibe/02_WEEKLY_DIGEST/`: quali compet
 
 - **1.1.0 — 2026-11-26 [Claude, su richiesta di Gian]** Capitolo 8: giro di controllo coordinato (all'avvio di ogni sessione, diario giornaliero automatico, riepilogo settimanale, collegamento con Master Vibe).
 - **1.0.0 — 2026-11-26 [Claude, su richiesta di Gian]** Prima versione: flusso idea → progetto, struttura standard, regole di lavoro, protocollo per le AI, `STATO.md`, deroghe, aggiornamento centralizzato.
+
+
+## 10. [Gian] Produttività reale e build finali — 2026-11-28
+
+Vincolante per tutti i progetti e agenti attuali e futuri. Misurare funzionalità univoche con criteri di accettazione, integrazione, collaudo ed evidenze di utilizzo reale; distinguere implementato, collaudato e utilizzabile. Commit, build, report e pubblicazioni non sono indicatori di produttività. Il report settimanale usa risultati verificati e valore per proporre riallocazione degli slot, senza doppio conteggio.
+
+Salvare frequentemente su branch isolati e backup; completare macroblocchi, test locali gratuiti, sicurezza, regressioni, revisione indipendente e correzioni. Congelare SHA, lockfile, backup, evidenze e gate; verificare quota effettiva e autorizzazioni prima di una sola build finale per piattaforma/candidato, riusare artefatti identici. Nessuna spesa, CI/build/deploy duplicati. Eccezioni native solo motivate, senza alternativa locale, gratuite e autorizzate. Pubblicare solo prodotti completi e realmente utilizzabili, dopo collaudo fisico, store gate e autorizzazione. Fungo Italia: nessuna CI privata prima del rinnovo effettivo del 1 dicembre 2026; task build separato. Verificare propagazione a nuovi repo e automazioni; nessun workflow di sincronizzazione a pagamento.
