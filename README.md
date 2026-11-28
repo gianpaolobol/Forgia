@@ -200,3 +200,7 @@ L'alias è un esempio, non una raccomandazione di download. Il runner verifica `
 
 ### Recupero coda SQLite dopo cutover (candidato)
 Il file privato `sqlite-loopback/jobs-required` viene scritto dopo la migrazione valida e adottato al primo riavvio di un DB valido pre-marker. In caso di perdita di jobs.sqlite o presenza di sidecar orfani, non reinizializzare dal vecchio jobs.v1: arrestare tutti i writer, ripristinare un backup coerente dell'intera directory (inclusi jobs-required e cloud-required se presenti) e riconciliare ricevute, job incerti e quote prima di riavviare. Non rimuovere il marker per forzare un nuovo import. Non copre perdita simultanea del DB e marker o perdita antecedente alla sua adozione. ACL/durabilità Windows e HTTP completo ancora da verificare.
+
+
+### Continuità autorizzazioni durante l'esecuzione (candidato)
+Il gateway protetto verifica l'identità della directory e di auth-required e la coerenza dello snapshot accounts.json ad ogni controllo. Ruotare accounts.json con sostituzione atomica nella stessa directory privata. Non sostituire la directory o il marker a processo attivo. In caso di anomalia arrestare tutti i writer, riconciliare offline le autorizzazioni e i job incerti, verificare le quote prima del riavvio. Il controllo non impedisce un rollback coerente dopo riavvio o modifiche da un attore privilegiato; ACL Windows e collaudo HTTP cumulativo ancora aperti.

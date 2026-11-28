@@ -48,3 +48,5 @@ Segue la versione **1.1.0** (`LINEE_GUIDA.md`).
 - 2026-11-28 [Codex] ORC1–ORC4 4/4 dopo correzione catalogo–registro, baseline 1/4; Node22 fixture sintetiche, gate live invariati.
 
 - 2026-11-28 [Codex] JC1–JC6: 6/6 due volte su Node22/SQLite reale; marker jobs-required impedisce reimport da snapshot queued dopo perdita isolata del DB. Gate HTTP/Node24/provider/dispositivi/RV-01 aperti.
+
+- 2026-11-28 [Codex] AC1–AC6 6/6 due volte (base 2/6): continuità directory/marker auth live, lettura snapshot limitata, revoca. Linux Node22, prova componente; nessun nuovo gate V1 chiuso.
