@@ -196,3 +196,7 @@ node scripts/local-acceptance.mjs --confirm-local-runtime --confirm-ollama-no-cl
 ```
 
 L'alias è un esempio, non una raccomandazione di download. Il runner verifica `/api/tags` e `/api/show`, rifiuta alias non canonici e metadata remoti, poi usa il medesimo gateway protetto, SQLite, singolo catalogo sintetico, recupero e revoca del runner llama.cpp. La conferma operatore e i metadata non costituiscono un'attestazione indipendente dell'esecuzione locale. Nessuna inferenza reale è attestata da LR1–LR6; LA6–LA7 richiedono il checkout Node24 e simulano il trasporto Ollama, non il modello. L'invocazione precedente per llama.cpp resta valida.
+
+
+### Recupero coda SQLite dopo cutover (candidato)
+Il file privato `sqlite-loopback/jobs-required` viene scritto dopo la migrazione valida e adottato al primo riavvio di un DB valido pre-marker. In caso di perdita di jobs.sqlite o presenza di sidecar orfani, non reinizializzare dal vecchio jobs.v1: arrestare tutti i writer, ripristinare un backup coerente dell'intera directory (inclusi jobs-required e cloud-required se presenti) e riconciliare ricevute, job incerti e quote prima di riavviare. Non rimuovere il marker per forzare un nuovo import. Non copre perdita simultanea del DB e marker o perdita antecedente alla sua adozione. ACL/durabilità Windows e HTTP completo ancora da verificare.

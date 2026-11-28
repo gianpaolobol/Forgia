@@ -46,3 +46,5 @@ Segue la versione **1.1.0** (`LINEE_GUIDA.md`).
 - 2026-11-28 [Codex] Runner reale alternativo Ollama: preflight LR1–LR6 6/6 Node22, trasporti sintetici incluso HTTP locale; LA6–LA7 predisposti, non eseguiti. Provider reale e gate V1 ancora aperti.
 
 - 2026-11-28 [Codex] ORC1–ORC4 4/4 dopo correzione catalogo–registro, baseline 1/4; Node22 fixture sintetiche, gate live invariati.
+
+- 2026-11-28 [Codex] JC1–JC6: 6/6 due volte su Node22/SQLite reale; marker jobs-required impedisce reimport da snapshot queued dopo perdita isolata del DB. Gate HTTP/Node24/provider/dispositivi/RV-01 aperti.

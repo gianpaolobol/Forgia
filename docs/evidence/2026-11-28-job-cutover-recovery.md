@@ -1,0 +1,10 @@
+# JC — Coda SQLite: perdita isolata del DB e recupero
+
+- Data 2026-11-28; baseline c49d0ba2a226c56d2029b17f214c26c4bbe8997e; Linux Node 22.16.0, node:sqlite reale, nessuna chiave o chiamata AI.
+- Dipendenze originali ricostruite e verificate con git hash-object: jobLedger.ts 4b0ca24deed6922ebf8c3417583c0d97515ca248; legacyJobMigration.ts 05ba56a532c7f3c32e720a4c98b273cb6fd68d87; server/receiptLookup.ts 2cc40871f59f713b68c578cb7700c9d661d655ff; src/core/receiptLookup.ts a512b9d911768ca2db1ec42e8f26fccc19d6f234. Baseline: funzione prepareLocalLedger estratta da durableJobs.ts senza modifica funzionale, con import FS/path/ledger. Nessun checkout integrale.
+- Comando: node --experimental-strip-types --test tests/job-cutover.test.ts
+- Baseline 2 pass, 4 fail, 0 skip. Delta due esecuzioni: 6 pass, 0 fail, 0 skip ciascuna.
+- JC1: migrazione di un job queued, claim, dispatch, finish, perdita DB tramite rename; reinizializzazione rifiutata senza creare nuovo DB. JC2: restore offline, ricevuta e stato done conservati, claim nullo. JC3: adozione pre-marker, permessi privati. JC4: sidecar orfano rifiutato prima della creazione DB. JC5: symlink e mode non privato respinti (POSIX). JC6: import fallito lascia DB incompleto, nessun marker, restart rifiutato.
+- Delta jobState.ts hash Git f443e0ba23b54467db02b3e3246f29d60ec6c04b; test 26c722af53803fce26983926b35b5d03d5b1111f.
+- Limiti: nessuna prova HTTP/Node24/Windows/power-loss, né attestazione di provider o revisione indipendente. Non rileva perdita simultanea del marker e DB, o un DB perduto prima dell'adozione del marker. Backup coerente della directory intera e snapshot storico, tutti i writer spenti, riconciliazione prima della ripresa. Non rimuovere marker per reimportare.
+- Checkout diretto fallito DNS GitHub; Node24 e runtime modelli non disponibili nell'ambiente. Nessuna CI, build, esposizione o spesa avviata. Workflow controllati: native-test PR/manuale; verifica-linee-guida PR/main; Gemini quarantinato. Nessuna modifica workflow.

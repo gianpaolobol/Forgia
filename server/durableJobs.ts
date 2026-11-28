@@ -1,6 +1,4 @@
 import {randomUUID} from 'node:crypto';
-import {mkdirSync, lstatSync, openSync, closeSync} from 'node:fs';
-import {join} from 'node:path';
 import {openJobLedger} from './jobLedger.ts';
 import {durableInputPayload,durableModelAllowed} from './durableInput.ts';
 import {runOneDurableJob, type DurableInput} from './durableWorker.ts';
@@ -11,26 +9,7 @@ import {type ExplicitCloudPolicy, cloudSessionAllowed} from './explicitCloudPoli
 type Ledger = ReturnType<typeof openJobLedger>;
 const sessionPattern = /^[a-f0-9-]{36}$/i;
 
-// Dedicated loopback-only queue. Offline preparation is explicit; no silent
-// re-creation of a missing database on a normal restart.
-export function prepareLocalLedger(directory: string, snapshot: string, initialize: boolean) {
-  mkdirSync(directory,{recursive:true,mode:0o700});
-  const dir = lstatSync(directory);
-  if (!dir.isDirectory() || (process.platform !== 'win32' && (dir.mode & 0o077))) throw Error('Directory SQLite non privata.');
-  const path = join(directory,'jobs.sqlite');
-  if (initialize) closeSync(openSync(path,'wx',0o600));
-  const file = lstatSync(path);
-  if (!file.isFile() || (process.platform !== 'win32' && (file.mode & 0o077))) throw Error('File SQLite non privato.');
-  for (const suffix of ['-wal','-shm']) {
-    try {
-      const side = lstatSync(path+suffix);
-      if (!side.isFile() || (process.platform !== 'win32' && (side.mode & 0o077))) throw Error('File SQLite ausiliario non privato.');
-    } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
-  }
-  const ledger = openJobLedger(path);
-  try { ledger.importLegacy(snapshot,!initialize); return ledger; }
-  catch (error) { ledger.close(); throw error; }
-}
+export {prepareLocalLedger} from './jobState.ts';
 
 export function createDurableLocalJobs(ledger: Ledger, run: (input: DurableInput, backlog: number, session: string, signal: AbortSignal, beforeDispatch: () => Promise<void>) => Promise<unknown>, modelFor?: (provider:string)=>string|undefined, authorize?: JobAuthorization, cloudPolicy?: ExplicitCloudPolicy) {
   if(cloudPolicy&&!authorize)throw Error('Cloud esplicito richiede autorizzazioni persistenti.');
