@@ -100,9 +100,11 @@ export function createProvider(config:Config,transport:Transport=fetch):Provider
         }} : {}),
        };
   const response=await payload(await send(urls[id],{method:'POST',headers:{'Content-Type':'application/json',...(localProvider(id)?{}:{Authorization:`Bearer ${apiKey}`})},body:JSON.stringify(body),signal,redirect:'error'}),signal);
-  if(ollama&&response.done!==true)throw new ProviderError('Risposta locale incompleta.', 502);
+  if(!response||typeof response!=='object'||Array.isArray(response)||response.error!=null)throw new ProviderError('Risposta del servizio AI non valida.', 502);
+  if(ollama&&(response.done!==true||(response.done_reason!=null&&response.done_reason!=='stop')))throw new ProviderError('Risposta locale incompleta.', 502);
   if(cloudflare&&response.success!==true)throw new ProviderError('Risposta Cloudflare non valida.', 502);
-  if(response.choices?.[0]?.finish_reason==='length')throw new ProviderError('Risposta troncata: nessuna modifica applicata.', 502);
+  const finishReason=response.choices?.[0]?.finish_reason;
+  if(finishReason!=null&&finishReason!=='stop')throw new ProviderError('Risposta troncata o non utilizzabile: nessuna modifica applicata.', 502);
   const content=ollama?response.message?.content:cloudflare?response.result?.response:response.choices?.[0]?.message?.content;
   if(typeof content!=='string'||!content.trim())throw new ProviderError('Risposta AI vuota.', 502);return content;
  }};

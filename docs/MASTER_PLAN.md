@@ -207,3 +207,7 @@ Candidato derivato da 2dbc9d7d: `node scripts/cumulative-local-gate.mjs --candid
 
 
 [Codex] F04/F05 — 29/11: bounded JSON per provider e catalogo, BJ1–BJ6 6/6 (helper Node22), integrazione Node24 da collaudare; nessun gate V1 chiuso. Vedi evidence/2026-11-29-bounded-ai-response.md.
+
+
+## 2026-11-29 — [Codex] F04/F05: contratto risposta adapter
+PR1–PR9: 5/9 prima, 9/9 dopo (due esecuzioni) su Linux Node22.16 con trasporto sintetico dei cinque adapter; respinge envelope null/non oggetto, errori HTTP 200 e terminazioni esplicite non stop, verifica limiti e cancellazioni. Evidenza locale con riserva integrità helper, non RV-01 né suite cumulativa Node24. Nessun gate V1 chiuso. Vedi docs/evidence/2026-11-29-provider-response-contract.md. Nessuna CI/build/spesa.

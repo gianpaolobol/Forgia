@@ -539,3 +539,7 @@ Candidato derivato da 2dbc9d7d: `node scripts/cumulative-local-gate.mjs --candid
 
 ## 2026-11-29 — [Codex] F04/F05: risposta AI bounded JSON
 Helper condiviso per limiti byte, UTF-8/JSON e cancellazione stream; integrazione nei due adapter di lettura (inferenza e catalogo/key OpenRouter). BJ1–BJ6 due volte 6/6 PASS Node22, incluso HTTP loopback sintetico; integrazione completa Node24 e gate reali ancora aperti. [Evidenze](evidence/2026-11-29-bounded-ai-response.md). Nessuna CI/build/spesa. Nessuna funzionalità V1 formalmente accettata.
+
+
+## 2026-11-29 — [Codex] F04/F05: contratto risposta adapter
+PR1–PR9: 5/9 prima, 9/9 dopo (due esecuzioni) su Linux Node22.16 con trasporto sintetico dei cinque adapter; respinge envelope null/non oggetto, errori HTTP 200 e terminazioni esplicite non stop, verifica limiti e cancellazioni. Evidenza locale con riserva integrità helper, non RV-01 né suite cumulativa Node24. Nessun gate V1 chiuso. Vedi docs/evidence/2026-11-29-provider-response-contract.md. Nessuna CI/build/spesa.
