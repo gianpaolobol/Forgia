@@ -204,3 +204,6 @@ CLI locale `npm run portfolio:productivity -- manifest.json`, P1–P7 eseguiti s
 
 ## 2026-11-29 — [Codex] F13, gate cumulativo locale CG1–CG7
 Candidato derivato da 2dbc9d7d: `node scripts/cumulative-local-gate.mjs --candidate SHA_COMPLETO` su checkout pulito, dipendenze già installate e Node24; verifica SHA/lockfile, ambiente child ridotto, npm offline/ignore-scripts, regressione del gate, typecheck e suite unit/integration, log hash e controllo finale. Nessun install/build automatico o release. CG1–CG7 7/7 PASS due volte Linux Node22.16/npm10.9.2, fixture Git/processi reali e npm reale con script sintetici; CLI reale rifiuta Node22 prima delle fasi. DNS GitHub e runtime AI mancanti nell'ambiente: suite applicativa cumulativa non eseguita. [Evidenza](evidence/2026-11-29-local-cumulative-gate.md). B9/MP3–MP5, provider reali, nodo fisico, RV-01 e build finale restano aperti; #52/#61/#62 separate, nessuna nuova CI/build/spesa. Questo è uno strumento di collaudo, non funzionalità V1 accettata.
+
+
+[Codex] F04/F05 — 29/11: bounded JSON per provider e catalogo, BJ1–BJ6 6/6 (helper Node22), integrazione Node24 da collaudare; nessun gate V1 chiuso. Vedi evidence/2026-11-29-bounded-ai-response.md.

@@ -1,3 +1,4 @@
+import {boundedJson, discardResponse} from './boundedJson.ts';
 import {validateModel} from './modelRegistry.ts';
 const api = 'https://openrouter.ai/api/v1';
 type Transport = (url: string, init?: RequestInit) => Promise<Response>;
@@ -44,13 +45,14 @@ export function freeModelPricing(value: unknown): boolean {
 
 async function get(path: '/models' | '/key', transport: Transport, signal?: AbortSignal, apiKey?: string) {
   const timeout = AbortSignal.timeout(15_000);
+  const effectiveSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
   const response = await transport(api + path, {
     redirect: 'error',
-    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    signal: effectiveSignal,
     ...(apiKey ? {headers: {Authorization: `Bearer ${apiKey}`}} : {}),
   });
-  if (!response.ok) throw new OpenRouterHttpError(path, response.status, response.headers.get('retry-after'));
-  return object(await response.json()).data;
+  if (!response.ok) { discardResponse(response); throw new OpenRouterHttpError(path, response.status, response.headers.get('retry-after')); }
+  return object(await boundedJson(response, path === '/models' ? 8 * 1024 * 1024 : 64 * 1024, effectiveSignal)).data;
 }
 
 export async function openRouterCatalog(transport: Transport = fetch, signal?: AbortSignal) {

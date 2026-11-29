@@ -1,3 +1,4 @@
+import {boundedJson, discardResponse} from './boundedJson.ts';
 import {OpenRouterHttpError, openRouterCatalog} from './openRouterCatalog.ts';
 import type {parseFit} from "./routing.ts";
 import {ProviderError, QuotaDeferral, retryDeadline} from './quotaDeferral.ts';
@@ -34,13 +35,13 @@ const LLAMA_SPEC_SCHEMA = {
  required: ['name','idea','kind','quiz','items'],
  additionalProperties: false,
 };
-async function payload(r:Response):Promise<any>{
+async function payload(r:Response,signal:AbortSignal):Promise<any>{
  // Only an actual HTTP 429 response, not an arbitrary transport exception,
  // establishes an explicit refusal. No quota grant is refunded.
- if(r.status===429)throw new QuotaDeferral(retryDeadline(r.headers.get('retry-after')), 'Quota gratuita esaurita: lavoro sospeso.');
- if(!r.ok)throw new ProviderError(`Servizio AI non disponibile (${r.status}).`,r.status);
- const raw=await r.text();if(raw.length>1_000_000)throw new ProviderError('Risposta troppo grande.', 502);
- try { return JSON.parse(raw); } catch { throw new ProviderError('Risposta del servizio AI non valida.', 502); }
+ if(r.status===429){discardResponse(r);throw new QuotaDeferral(retryDeadline(r.headers.get('retry-after')), 'Quota gratuita esaurita: lavoro sospeso.');}
+ if(!r.ok){discardResponse(r);throw new ProviderError(`Servizio AI non disponibile (${r.status}).`,r.status);}
+ try { return await boundedJson(r,1_000_000,signal); }
+ catch(error) { signal.throwIfAborted(); throw new ProviderError(error instanceof Error && error.message==='Risposta troppo grande.' ? 'Risposta troppo grande.' : 'Risposta del servizio AI non valida.', 502); }
 }
 export function createProvider(config:Config,transport:Transport=fetch):Provider {
  const send: Transport = async (url, init) => {
@@ -98,7 +99,7 @@ export function createProvider(config:Config,transport:Transport=fetch):Provider
          max_price: {prompt: 0, completion: 0, request: 0},
         }} : {}),
        };
-  const response=await payload(await send(urls[id],{method:'POST',headers:{'Content-Type':'application/json',...(localProvider(id)?{}:{Authorization:`Bearer ${apiKey}`})},body:JSON.stringify(body),signal,redirect:'error'}));
+  const response=await payload(await send(urls[id],{method:'POST',headers:{'Content-Type':'application/json',...(localProvider(id)?{}:{Authorization:`Bearer ${apiKey}`})},body:JSON.stringify(body),signal,redirect:'error'}),signal);
   if(ollama&&response.done!==true)throw new ProviderError('Risposta locale incompleta.', 502);
   if(cloudflare&&response.success!==true)throw new ProviderError('Risposta Cloudflare non valida.', 502);
   if(response.choices?.[0]?.finish_reason==='length')throw new ProviderError('Risposta troncata: nessuna modifica applicata.', 502);
