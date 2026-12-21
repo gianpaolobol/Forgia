@@ -12,8 +12,12 @@ const markerRef = 'refs/heads/ai/forgia/fence';
 type Lock = ReturnType<typeof openRepoWriteLock>;
 type Request = Readonly<{operation: string; expectedHead: string; commit: string}>;
 type Observation = Readonly<{head: string; marker: string}>;
-type Intent = Readonly<Request & {repo: string; ref: string; holder: string; job: string; fence: number; marker: string; state: 'dispatching' | 'confirmed' | 'uncertain'}>;
+type Intent = Readonly<Request & {repo: string; ref: string; holder: string; job: string; fence: number; marker: string; state: 'dispatching' | 'confirmed' | 'uncertain' | 'aborted'}>;
 
+// [Codex] RV-01 B1: only trusted pre-dispatch code can issue this proof.
+class RemotePushNotStarted extends Error {
+  constructor() {super('Scrittura remota non inviata (aborted).');}
+}
 // Trusted, server-side transport only. Do not construct from agent/tool input.
 export type RemoteGitPort = Readonly<{
   repo: string; ref: string;
@@ -73,27 +77,34 @@ function createGitPort(config: CommonTarget, destination: Destination): RemoteGi
   }
   function git(args: string[], input?: string, dir = staging, beforeExecute?: () => void) {
     let operationEnv = env;
-    if (destination.kind === 'github') {
-      // Fresh, operator-owned bare staging only. Reject local config that
-      // could rewrite URLs, load includes, change TLS or select helpers.
-      let keys: string;
-      try { keys = execute(['config', '--local', '--no-includes', '--name-only', '--list'], undefined, dir, env); }
-      catch { throw Error('Configurazione Git locale non verificabile.'); }
-      if (keys.split('\n').filter(Boolean).some(key => !allowedLocalConfig.has(key.toLowerCase()))) throw Error('Configurazione Git locale non autorizzata.');
-      if (networkArgs.has(args[0])) {
-        let token: string;
-        try { token = destination.installationToken(); }
-        catch { throw Error('Broker GitHub non disponibile.'); }
-        if (!isGitHubInstallationToken(token)) throw Error('Token installazione non valido.');
-        // Scope the extra header to canonical HTTPS. Never log the exception
-        // or the environment, command output, raw credential or headers.
-        operationEnv = {...env,
-          GIT_CONFIG_COUNT: '1',
-          GIT_CONFIG_KEY_0: 'http.' + url + '.extraHeader',
-          GIT_CONFIG_VALUE_0: 'Authorization: Basic ' + Buffer.from('x-access-token:' + token, 'utf8').toString('base64')};
+    try {
+      if (destination.kind === 'github') {
+        // Fresh, operator-owned bare staging only. Reject local config that
+        // could rewrite URLs, load includes, change TLS or select helpers.
+        let keys: string;
+        try { keys = execute(['config', '--local', '--no-includes', '--name-only', '--list'], undefined, dir, env); }
+        catch { throw Error('Configurazione Git locale non verificabile.'); }
+        if (keys.split('\n').filter(Boolean).some(key => !allowedLocalConfig.has(key.toLowerCase()))) throw Error('Configurazione Git locale non autorizzata.');
+        if (networkArgs.has(args[0])) {
+          let token: string;
+          try { token = destination.installationToken(); }
+          catch { throw Error('Broker GitHub non disponibile.'); }
+          if (!isGitHubInstallationToken(token)) throw Error('Token installazione non valido.');
+          // Scope the extra header to canonical HTTPS. Never log the exception
+          // or the environment, command output, raw credential or headers.
+          operationEnv = {...env,
+            GIT_CONFIG_COUNT: '1',
+            GIT_CONFIG_KEY_0: 'http.' + url + '.extraHeader',
+            GIT_CONFIG_VALUE_0: 'Authorization: Basic ' + Buffer.from('x-access-token:' + token, 'utf8').toString('base64')};
+        }
       }
+      beforeExecute?.(); // Recheck after the credential broker, immediately before Git.
+    } catch (error) {
+      // Only failures before execute() are proven unsent. Once execute is
+      // entered, even spawn/timeout failures are conservatively ambiguous.
+      if (args[0] === 'push') throw new RemotePushNotStarted();
+      throw error;
     }
-    beforeExecute?.(); // Recheck after the credential broker, immediately before Git.
     try { return execute(args, input, dir, operationEnv); }
     catch { throw Error('Operazione Git non confermata.'); }
   }
@@ -145,23 +156,52 @@ function createGitPort(config: CommonTarget, destination: Destination): RemoteGi
 
 // Intent ledger must be a durable, operator-protected DB distinct from the
 // lease database. An unconfirmed write blocks all further writes to that repo.
-export function openRemoteRepoWriter(lock: Lock, ledgerPath: string, port: RemoteGitPort) {
+export function openRemoteRepoWriter(lock: Lock, ledgerPath: string, port: RemoteGitPort,
+  authorizeMutation?: () => void) {
   const repo = repoIdentity(port.repo), ref = port.ref;
   if (!repo.includes('/') || !ref.startsWith('refs/heads/') || !branchName.test(ref.slice('refs/heads/'.length)) || !isAbsolute(ledgerPath)) throw Error('Configurazione writer non valida.');
+  lock.bindRepository(repo); // Reject shared/mixed-repository lock files (B2).
   const db = new DatabaseSync(ledgerPath);
   db.exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
     CREATE TABLE IF NOT EXISTS forgia_remote_intent_v1 (
       operation TEXT PRIMARY KEY, repo TEXT NOT NULL, ref TEXT NOT NULL, holder TEXT NOT NULL, job TEXT NOT NULL,
       fence INTEGER NOT NULL, expectedHead TEXT NOT NULL, "commit" TEXT NOT NULL, marker TEXT NOT NULL,
       state TEXT NOT NULL CHECK(state IN ('dispatching','confirmed','uncertain')), UNIQUE(repo,fence)
-    );`);
-  function get(operation: string) {
-    return db.prepare('SELECT * FROM forgia_remote_intent_v1 WHERE operation=?').get(operation) as unknown as Intent | undefined;
+    );
+    CREATE TABLE IF NOT EXISTS forgia_remote_abort_v1 (
+      operation TEXT PRIMARY KEY, at INTEGER NOT NULL,
+      reason TEXT NOT NULL CHECK(reason IN ('before-port','transport-preflight'))
+    );
+    CREATE TRIGGER IF NOT EXISTS forgia_remote_abort_no_update BEFORE UPDATE ON forgia_remote_abort_v1
+      BEGIN SELECT RAISE(ABORT,'Audit append-only.'); END;
+    CREATE TRIGGER IF NOT EXISTS forgia_remote_abort_no_delete BEFORE DELETE ON forgia_remote_abort_v1
+      BEGIN SELECT RAISE(ABORT,'Audit append-only.'); END;`);
+  // Preserve v1 intent rows and schema; an append-only proof overlays the
+  // terminal aborted state. Legacy uncertain/dispatching rows are NOT cleared.
+  function get(operation: string): Intent | undefined {
+    const row = db.prepare(`SELECT i.*, a.operation AS abort_id FROM forgia_remote_intent_v1 i
+      LEFT JOIN forgia_remote_abort_v1 a ON a.operation=i.operation WHERE i.operation=?`).get(operation) as unknown as (Intent & {abort_id: string | null}) | undefined;
+    if (!row) return undefined;
+    const {abort_id,...intent}=row;
+    return abort_id === null ? intent : {...intent,state:'aborted'};
+  }
+  function pending() {
+    return db.prepare(`SELECT i.operation FROM forgia_remote_intent_v1 i
+      WHERE i.repo=? AND i.state<>'confirmed' AND NOT EXISTS
+      (SELECT 1 FROM forgia_remote_abort_v1 a WHERE a.operation=i.operation)`).get(repo);
+  }
+  function abort(operation: string, reason: 'before-port' | 'transport-preflight'): never {
+    // Durable, terminal evidence; never erase the intent or reuse its fence.
+    const result=db.prepare(`INSERT INTO forgia_remote_abort_v1(operation,at,reason)
+      SELECT operation,?,? FROM forgia_remote_intent_v1 WHERE operation=? AND state<>'confirmed'`)
+      .run(Date.now(),reason,operation);
+    if (result.changes !== 1) throw Error('Esito non riconciliato: prova di abort non registrata.');
+    throw new RemotePushNotStarted();
   }
   function record(intent: Intent) {
     db.exec('BEGIN IMMEDIATE');
     try {
-      if (db.prepare("SELECT operation FROM forgia_remote_intent_v1 WHERE repo=? AND state<>'confirmed'").get(repo)) throw Error('Scrittura precedente da riconciliare.');
+      if (pending()) throw Error('Scrittura precedente da riconciliare.');
       db.prepare('INSERT INTO forgia_remote_intent_v1(operation,repo,ref,holder,job,fence,expectedHead,"commit",marker,state) VALUES(?,?,?,?,?,?,?,?,?,?)')
         .run(intent.operation, repo, ref, intent.holder, intent.job, intent.fence, intent.expectedHead, intent.commit, intent.marker, intent.state);
       db.exec('COMMIT');
@@ -169,7 +209,8 @@ export function openRemoteRepoWriter(lock: Lock, ledgerPath: string, port: Remot
   }
   function mark(operation: string, state: 'confirmed' | 'uncertain') {
     // A concurrent read-only reconciliation can confirm, never demote.
-    db.prepare("UPDATE forgia_remote_intent_v1 SET state=? WHERE operation=? AND state<>'confirmed'").run(state, operation);
+    db.prepare(`UPDATE forgia_remote_intent_v1 SET state=? WHERE operation=? AND state<>'confirmed'
+      AND NOT EXISTS (SELECT 1 FROM forgia_remote_abort_v1 a WHERE a.operation=forgia_remote_intent_v1.operation)`).run(state, operation);
     return get(operation)!;
   }
   function check(lease: RepoLease, request: Request) {
@@ -197,20 +238,27 @@ export function openRemoteRepoWriter(lock: Lock, ledgerPath: string, port: Remot
         return prior;
       }
       return lock.guardWrite(lease, clock, (fence, assertActive) => {
-        if (db.prepare("SELECT operation FROM forgia_remote_intent_v1 WHERE repo=? AND state<>'confirmed'").get(repo)) throw Error('Scrittura precedente da riconciliare.');
+        if (pending()) throw Error('Scrittura precedente da riconciliare.');
         const observed = port.observe();
         const marker = port.prepare(request, observed, fence);
         if (!sha.test(marker)) throw Error('Marker non valido.');
         assertActive();
         const intent: Intent = {...request, repo, ref, holder: lease.holder, job: lease.job, fence, marker, state: 'dispatching'};
         record(intent); // committed to disk before any push
+        const checkMutation = () => {assertActive(); authorizeMutation?.();};
+        try {checkMutation();} catch {abort(intent.operation,'before-port');}
         try {
-          assertActive();
-          port.pushAtomic(request, marker, assertActive);
+          port.pushAtomic(request, marker, checkMutation);
+        } catch (error) {
+          if (error instanceof RemotePushNotStarted) abort(intent.operation,'transport-preflight');
+          mark(intent.operation,'uncertain');
+          throw Error('Scrittura remota non confermata: riconciliazione obbligatoria.');
+        }
+        try {
           if (!verify(intent)) throw Error('Esito remoto non verificato.');
           return mark(intent.operation, 'confirmed');
         } catch {
-          // A timeout may happen after a successful remote commit: no replay.
+          // Once push was attempted no observation or timeout proves no send.
           mark(intent.operation, 'uncertain');
           throw Error('Scrittura remota non confermata: riconciliazione obbligatoria.');
         }
@@ -221,7 +269,7 @@ export function openRemoteRepoWriter(lock: Lock, ledgerPath: string, port: Remot
     reconcile(operation: string): Intent {
       const intent = get(operation);
       if (!intent || intent.repo !== repo || intent.ref !== ref) throw Error('Operazione sconosciuta.');
-      if (intent.state === 'confirmed') return intent;
+      if (intent.state === 'confirmed' || intent.state === 'aborted') return intent;
       return verify(intent) ? mark(operation, 'confirmed') : mark(operation, 'uncertain');
     },
     close() { db.close(); },

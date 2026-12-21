@@ -31,7 +31,7 @@ function fixture(t: import('node:test').TestContext,ttl=10000) {
   const dispatcher=make();
   const unchanged=()=>{assert.equal(git(remote,['rev-parse',ref]),base);assert.equal(git(remote,['rev-parse',markerRef]),marker);assert.equal(git(remote,['rev-parse','refs/heads/main']),base);};
   t.after(()=>{lock.close();rmSync(d,{recursive:true,force:true});});
-  return {a,lease,signature,key,rogue,port,counted,make,dispatcher,unchanged,lock,git,remote,base,ref,markerRef,commit,calls:()=>calls,at:(n:number)=>{now=n;}};
+  return {a,lease,signature,key,rogue,port,counted,make,dispatcher,unchanged,lock,git,remote,stage,tree,base,ref,markerRef,commit,calls:()=>calls,at:(n:number)=>{now=n;}};
 }
 test('RD1 trusted signed exact approval writes real refs and identical retry never replays',async t=>{
   const f=fixture(t), out=await f.dispatcher.dispatch(f.lease,f.a,f.signature);
@@ -54,11 +54,11 @@ test('RD3 expiry, future approval, same reviewer and revoked lease are denied',a
   f.at(2);f.lock.revoke(f.a.repo,2,'operator','synthetic revocation');await assert.rejects(f.dispatcher.dispatch(f.lease,f.a,f.signature),/negata/);
   assert.equal(f.calls(),0);f.unchanged();
 });
-test('RD4 approval expires during prepare: no push, durable uncertain intent remains blocked',async t=>{
+test('RD4 approval expires during prepare: no push, durable aborted intent',async t=>{
   const f=fixture(t);let pushes=0;
   const dispatcher=f.make({...f.counted,prepare(req,obs,fence){const m=f.port.prepare(req,obs,fence);f.at(5000);return m;},pushAtomic(req,marker){pushes++;f.port.pushAtomic(req,marker);}});
-  await assert.rejects(dispatcher.dispatch(f.lease,f.a,f.signature),/riconciliazione/);assert.equal(pushes,0);f.unchanged();
-  assert.equal(dispatcher.reconcile(f.a.operation).state,'uncertain');
+  await assert.rejects(dispatcher.dispatch(f.lease,f.a,f.signature),/non inviata/);assert.equal(pushes,0);f.unchanged();
+  assert.equal(dispatcher.reconcile(f.a.operation).state,'aborted');
 });
 
 // [Codex] A valid independent signature cannot extend an expired lease.
@@ -73,4 +73,22 @@ test('RD6 approval expires after intent and before Git invocation', async t=>{
   const dispatcher=f.make({...f.counted,pushAtomic(req,marker,beforePush){f.at(5000);beforePush?.();pushes++;f.port.pushAtomic(req,marker);}});
   await assert.rejects(dispatcher.dispatch(f.lease,f.a,f.signature),/riconciliazione/);assert.equal(pushes,0);f.unchanged();
   assert.equal(dispatcher.reconcile(f.a.operation).state,'uncertain');
+});
+
+// Canonical fixture adapter proves expiry before dispatch (rather than an unknown adapter).
+test('RD7 canonical adapter aborts expired approval and permits separately reviewed new fence',async t=>{
+  const f=fixture(t);let calls=0;
+  const dispatcher=f.make({...f.counted,pushAtomic(req,marker,beforePush){
+    calls++;f.port.pushAtomic(req,marker,()=>{f.at(5000);beforePush?.();});
+  }});
+  await assert.rejects(dispatcher.dispatch(f.lease,f.a,f.signature),/non inviata/);
+  assert.equal(dispatcher.reconcile(f.a.operation).state,'aborted');assert.equal(calls,1);f.unchanged();
+  assert.equal(f.lock.release(f.lease,5001),true);
+  const next=f.lock.acquire({repo:f.a.repo,holder:'codex',job:'next',now:5002,ttl:1000})!;
+  const newCommit=f.git(f.stage,['commit-tree',f.tree,'-p',f.base],'new reviewed commit\n\nForgia-Fence: '+next.fence+'\n');
+  const a={...f.a,job:next.job,fence:next.fence,operation:'op-next',commit:newCommit,issuedAt:5002,expiresAt:5500};
+  const sig=sign(null,repoReviewBytes(a),f.key.privateKey).toString('base64url');
+  f.at(5003);
+  assert.equal((await f.dispatcher.dispatch(next,a,sig)).state,'confirmed');
+  assert.equal(f.git(f.remote,['rev-parse',f.ref]),newCommit);
 });

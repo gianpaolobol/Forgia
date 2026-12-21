@@ -5,7 +5,8 @@ import {DatabaseSync} from 'node:sqlite';
 // recupero dopo crash (lease scaduto => nuovo writer con fence più alto), idempotenza
 // per chiave, protezione da job duplicati, revoca effettiva, audit persistente
 // append-only e controllo dell'esclusività al punto reale di scrittura (guardWrite).
-// Server-only. Il file SQLite va condiviso da tutti i processi che scrivono sullo stesso host.
+// Server-only. Ogni writer Git vincola il DB a un singolo repository.
+// Tutti i processi dello stesso repository condividono quel DB, non quello di altri repo.
 
 export type RepoLease = {repo: string; holder: string; job: string; fence: number};
 type LockRow = {repo: string; holder: string | null; job: string | null; fence: number; expires: number | null};
@@ -27,6 +28,13 @@ export function repoIdentity(value: unknown): string {
 export function openRepoWriteLock(path: string) {
   const db = new DatabaseSync(path);
   db.exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
+    CREATE TABLE IF NOT EXISTS forgia_repo_binding_v1 (
+      singleton INTEGER PRIMARY KEY CHECK(singleton=1), repo TEXT NOT NULL
+    );
+    CREATE TRIGGER IF NOT EXISTS forgia_repo_binding_no_update BEFORE UPDATE ON forgia_repo_binding_v1
+      BEGIN SELECT RAISE(ABORT,'Binding immutabile.'); END;
+    CREATE TRIGGER IF NOT EXISTS forgia_repo_binding_no_delete BEFORE DELETE ON forgia_repo_binding_v1
+      BEGIN SELECT RAISE(ABORT,'Binding immutabile.'); END;
     CREATE TABLE IF NOT EXISTS forgia_repo_lock_v1 (
       repo TEXT PRIMARY KEY, holder TEXT, job TEXT,
       fence INTEGER NOT NULL DEFAULT 0 CHECK(fence>=0), expires INTEGER
@@ -50,6 +58,30 @@ export function openRepoWriteLock(path: string) {
     begin();
     try { const v = fn(); end(true); return v; } catch (e) { end(false); throw e; }
   }
+  // [Codex] RV-01 B2: BEGIN IMMEDIATE spans the Git call. Enforce one
+  // repository per writer lock file; do not silently split/reset old fences.
+  function boundRepo() {
+    return (q('SELECT repo FROM forgia_repo_binding_v1 WHERE singleton=1').get() as {repo: string} | undefined)?.repo;
+  }
+  function assertRepository(repo: string) {
+    const bound = boundRepo();
+    if (bound !== undefined && bound !== repo) throw Error('Database lock dedicato a un altro repository.');
+  }
+  function bindRepository(value: string) {
+    const repo = repoIdentity(value);
+    assertRepository(repo);
+    if (boundRepo() === repo) return;
+    if (inTx) throw Error('Binding durante scrittura non ammesso.');
+    tx(() => {
+      assertRepository(repo);
+      if (boundRepo() === repo) return;
+      for (const table of ['forgia_repo_lock_v1','forgia_repo_job_v1','forgia_repo_audit_v1']) {
+        if (q('SELECT 1 FROM ' + table + ' WHERE repo<>? LIMIT 1').get(repo))
+          throw Error('Database lock non dedicato: migrazione offline operatore richiesta.');
+      }
+      q('INSERT INTO forgia_repo_binding_v1(singleton,repo) VALUES(1,?)').run(repo);
+    });
+  }
   function checkNow(now: number) { if (!Number.isSafeInteger(now) || now < 0) throw Error('Clock non valido.'); }
   function checkStr(v: unknown, what: string) { if (typeof v !== 'string' || !v || v.length > 200) throw Error(what + ' non valido.'); }
   function checkTtl(ttl: number) { if (!Number.isSafeInteger(ttl) || ttl < 1 || ttl > MAX_TTL) throw Error('TTL non valido.'); }
@@ -68,12 +100,15 @@ export function openRepoWriteLock(path: string) {
   }
 
   return {
+    bindRepository,
     // Restituisce il lease o null se il repository è già in scrittura da altri / job duplicato.
     acquire(o: {repo: string; holder: string; job: string; now: number; ttl: number; idempotencyKey?: string}): RepoLease | null {
       o = {...o, repo: repoIdentity(o.repo)};
       checkStr(o.repo, 'Repository'); checkStr(o.holder, 'Holder'); checkStr(o.job, 'Job'); checkNow(o.now); checkTtl(o.ttl);
       if (o.idempotencyKey !== undefined) checkStr(o.idempotencyKey, 'Chiave');
+      assertRepository(o.repo);
       return tx(() => {
+        assertRepository(o.repo);
         if (o.idempotencyKey !== undefined) {
           const prev = q('SELECT repo,job FROM forgia_repo_job_v1 WHERE idem_key=?').get(o.idempotencyKey) as {repo: string; job: string} | undefined;
           if (prev && (prev.job !== o.job || prev.repo !== o.repo)) { audit(o.now, o.repo, o.holder, o.job, null, 'duplicate-rejected', 'chiave già usata da ' + prev.job); return null; }
@@ -96,7 +131,9 @@ export function openRepoWriteLock(path: string) {
     renew(l: RepoLease, now: number, ttl: number): boolean {
       l = {...l, repo: repoIdentity(l.repo)};
       checkLease(l); checkNow(now); checkTtl(ttl);
+      assertRepository(l.repo);
       return tx(() => {
+        assertRepository(l.repo);
         if (!valid(l, now)) { audit(now, l.repo, l.holder, l.job, l.fence, 'renew-rejected'); return false; }
         q('UPDATE forgia_repo_lock_v1 SET expires=max(expires,?) WHERE repo=?').run(now + ttl, l.repo);
         audit(now, l.repo, l.holder, l.job, l.fence, 'renew');
@@ -106,7 +143,9 @@ export function openRepoWriteLock(path: string) {
     release(l: RepoLease, now: number): boolean {
       l = {...l, repo: repoIdentity(l.repo)};
       checkLease(l); checkNow(now);
+      assertRepository(l.repo);
       return tx(() => {
+        assertRepository(l.repo);
         if (!valid(l, now)) { audit(now, l.repo, l.holder, l.job, l.fence, 'release-rejected'); return false; }
         q('UPDATE forgia_repo_lock_v1 SET holder=NULL,job=NULL,expires=NULL WHERE repo=?').run(l.repo);
         audit(now, l.repo, l.holder, l.job, l.fence, 'release');
@@ -117,7 +156,9 @@ export function openRepoWriteLock(path: string) {
     revoke(repo: string, now: number, by: string, reason: string): number {
       repo = repoIdentity(repo);
       checkStr(repo, 'Repository'); checkNow(now); checkStr(by, 'Autore');
+      assertRepository(repo);
       return tx(() => {
+        assertRepository(repo);
         const r = row(repo);
         const fence = (r?.fence ?? 0) + 1;
         q('INSERT INTO forgia_repo_lock_v1(repo,holder,job,fence,expires) VALUES(?,NULL,NULL,?,NULL) ON CONFLICT(repo) DO UPDATE SET holder=NULL,job=NULL,expires=NULL,fence=excluded.fence').run(repo, fence);
@@ -132,6 +173,7 @@ export function openRepoWriteLock(path: string) {
       l = {...l, repo: repoIdentity(l.repo)};
       checkLease(l);
       if (inTx) throw Error('Scrittura annidata non ammessa.');
+      assertRepository(l.repo);
       begin();
       let ok = false, active = true;
       const assertActive = () => {
@@ -140,6 +182,7 @@ export function openRepoWriteLock(path: string) {
       };
       try {
         const now = clock(); checkNow(now);
+        assertRepository(l.repo);
         if (!valid(l, now)) {
           audit(now, l.repo, l.holder, l.job, l.fence, 'write-rejected');
           end(true);

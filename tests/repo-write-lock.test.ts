@@ -352,8 +352,123 @@ test('RR10 hosted adapter rechecks after broker and before starting git push', a
   try {
     process.env.PATH=f.d+':'+(oldPath??'/usr/bin:/bin');
     const port=createGitHubRemoteGitPort({repo:f.repo,branch:f.branch,stagingGitDir:f.staging,installationToken:()=>{brokerCalls++; now=3; return 'ghs_'+'x'.repeat(36);}});
-    assert.throws(()=>port.pushAtomic(f.request('rr10',f.lease.fence),f.marker,()=>{assert.equal(now,3);throw denied;}),e=>e===denied);
+    assert.throws(()=>port.pushAtomic(f.request('rr10',f.lease.fence),f.marker,()=>{assert.equal(now,3);throw denied;}),/non inviata/);
     assert.equal(brokerCalls,1);
     assert.throws(()=>readFileSync(attempted),{code:'ENOENT'});
   } finally {if(oldPath===undefined)delete process.env.PATH;else process.env.PATH=oldPath;}
+});
+
+// [Codex] RV-01 B1 — a canonical adapter failure before Git starts is terminal,
+// not ambiguous. Persist the outcome, never replay the same operation or fence.
+test('RR11 proven non-dispatch releases the repository for a newly fenced write', async t => {
+  const f = remoteFixture(t); let now = 2, calls = 0;
+  const writer = openRemoteRepoWriter(f.lock,f.ledger,{...f.port,pushAtomic(req,marker,beforePush) {
+    calls++; f.port.pushAtomic(req,marker,()=>{now=5001;beforePush?.();});
+  }});
+  const r = f.request('rr11',f.lease.fence);
+  try {
+    await assert.rejects(writer.write(f.lease,r,()=>now),/non inviata/);
+    assert.equal(f.read(f.ref),f.base); assert.equal(f.read(f.markerRef),f.marker);
+    assert.equal((await writer.write(f.lease,r,()=>now)).state,'aborted');
+    assert.equal(writer.reconcile(r.operation).state,'aborted'); assert.equal(calls,1);
+  } finally {writer.close();}
+  const reopened = openRemoteRepoWriter(f.lock,f.ledger,f.port);
+  try {
+    assert.equal(reopened.reconcile(r.operation).state,'aborted');
+    const raw=new DatabaseSync(f.ledger);
+    try {
+      assert.equal(raw.prepare('SELECT reason FROM forgia_remote_abort_v1 WHERE operation=?').get(r.operation)?.reason,'transport-preflight');
+      assert.throws(()=>raw.exec('DELETE FROM forgia_remote_abort_v1'),/append-only/);
+      assert.throws(()=>raw.exec("UPDATE forgia_remote_abort_v1 SET reason='before-port'"),/append-only/);
+    } finally {raw.close();}
+    const next = f.lock.acquire({repo:f.repo,holder:'codex',job:'new-review',now:5002,ttl:1000})!;
+    assert.ok(next.fence>f.lease.fence);
+    const r2 = f.request('rr11-next',next.fence);
+    assert.equal((await reopened.write(next,r2,()=>5003)).state,'confirmed');
+    assert.equal(f.read(f.ref),r2.commit);
+  } finally {reopened.close();}
+});
+
+test('RR12 broker refusal before Git is aborted; an attempted Git is still uncertain', async t => {
+  const {createGitHubRemoteGitPort} = await import('../server/repoRemoteWriter.ts');
+  const f = remoteFixture(t);
+  const oldPath=process.env.PATH, realGit=execFileSync('which',['git'],{encoding:'utf8'}).trim();
+  const attempted=join(f.d,'attempted');
+  writeFileSync(join(f.d,'git'),'#!/bin/sh\nfor arg in "$@"; do\n case "$arg" in push|fetch|ls-remote) printf blocked > '+JSON.stringify(attempted)+'; exit 97;; esac\ndone\nexec '+JSON.stringify(realGit)+' "$@"\n',{mode:0o700});
+  let brokerOK=false;
+  try {
+    process.env.PATH=f.d+':'+(oldPath??'/usr/bin:/bin');
+    const hosted=createGitHubRemoteGitPort({repo:f.repo,branch:f.branch,stagingGitDir:f.staging,installationToken:()=>{if(!brokerOK)throw Error('SECRET_FIXTURE');return 'ghs_'+'x'.repeat(36);}});
+    if(oldPath===undefined)delete process.env.PATH;else process.env.PATH=oldPath;
+    // Local fixture handles observation and preparation; only the real canonical
+    // hosted push path is exercised, with its captured network-blocking PATH.
+    const writer=openRemoteRepoWriter(f.lock,f.ledger,{...f.port,pushAtomic:hosted.pushAtomic});
+    try {
+      const r=f.request('rr12-broker',f.lease.fence);
+      await assert.rejects(writer.write(f.lease,r,()=>2),/non inviata/);
+      assert.throws(()=>readFileSync(attempted),{code:'ENOENT'});
+      assert.equal(writer.reconcile(r.operation).state,'aborted');
+      await assert.rejects(writer.write(f.lease,f.request('rr12-same-fence',f.lease.fence),()=>2),/UNIQUE/);
+      assert.throws(()=>readFileSync(attempted),{code:'ENOENT'});
+      assert.equal(f.lock.release(f.lease,3),true);
+      const next=f.lock.acquire({repo:f.repo,holder:'codex',job:'new',now:4,ttl:1000})!;
+      brokerOK=true;
+      const r2=f.request('rr12-attempted',next.fence);
+      await assert.rejects(writer.write(next,r2,()=>5),/riconciliazione/);
+      assert.equal(readFileSync(attempted,'utf8'),'blocked');
+      assert.equal(writer.reconcile(r2.operation).state,'uncertain');
+      assert.equal(f.read(f.ref),f.base); assert.equal(f.read(f.markerRef),f.marker);
+    } finally {writer.close();}
+  } finally {if(oldPath===undefined)delete process.env.PATH;else process.env.PATH=oldPath;}
+});
+
+// [Codex] RV-01 B2 — never admit a second repo into a writer's lock file.
+test('RL10 writer DB binding persists across connections; two repositories need separate files', async t => {
+  const f=remoteFixture(t), other='owner/other';
+  const reopened=openRepoWriteLock(join(f.d,'lock.db'));
+  try {
+    assert.throws(()=>reopened.acquire({repo:other,holder:'claude',job:'other',now:2,ttl:5000}),/dedicato/);
+    assert.throws(()=>reopened.revoke(other,2,'operator','test'),/dedicato/);
+    assert.equal(reopened.status('OWNER/FORGIA')?.fence,f.lease.fence);
+  } finally {reopened.close();}
+  const otherDb=join(f.d,'other.db');
+  const second=openRepoWriteLock(otherDb);
+  const lease=second.acquire({repo:other,holder:'claude',job:'other',now:1,ttl:5000})!;
+  const secondWriter=openRemoteRepoWriter(second,join(f.d,'other-ledger.db'),{...f.port,repo:other});
+  try {
+    // Separate process really renews B while A's BEGIN IMMEDIATE is held.
+    const script=`import {openRepoWriteLock} from ${JSON.stringify(new URL('../server/repoWriteLock.ts',import.meta.url).href)};
+      const l=openRepoWriteLock(${JSON.stringify(otherDb)});
+      if(!l.renew(${JSON.stringify(lease)},2,5000))process.exit(3);l.close();`;
+    await f.lock.guardWrite(f.lease,()=>2,()=>{
+      execFileSync(process.execPath,['--experimental-strip-types','--input-type=module','--eval',script],{timeout:3000});
+      assert.equal(second.status(other)?.expires,5002);
+    });
+  } finally {secondWriter.close();second.close();}
+});
+
+test('RL11 mixed historical lock DB is refused without resetting existing fences', async t => {
+  const f=remoteFixture(t), path=join(f.d,'mixed.db'), mixed=openRepoWriteLock(path);
+  try {
+    const a=mixed.acquire({repo:f.repo,holder:'codex',job:'one',now:1,ttl:1000})!;
+    const b=mixed.acquire({repo:'owner/other',holder:'claude',job:'two',now:1,ttl:1000})!;
+    assert.throws(()=>openRemoteRepoWriter(mixed,join(f.d,'mixed-ledger.db'),f.port),/migrazione offline/);
+    assert.equal(mixed.status(a.repo)?.fence,a.fence);
+    assert.equal(mixed.status(b.repo)?.fence,b.fence);
+  } finally {mixed.close();}
+});
+
+test('RR13 legacy ambiguous intent stays blocked even if both refs are unchanged', async t => {
+  const f=remoteFixture(t), r=f.request('rr13',f.lease.fence);
+  const marker=f.port.prepare(r,f.port.observe(),f.lease.fence);
+  const raw=new DatabaseSync(f.ledger);
+  try {
+    raw.prepare('INSERT INTO forgia_remote_intent_v1(operation,repo,ref,holder,job,fence,expectedHead,"commit",marker,state) VALUES(?,?,?,?,?,?,?,?,?,?)')
+      .run(r.operation,f.repo,f.ref,f.lease.holder,f.lease.job,f.lease.fence,r.expectedHead,r.commit,marker,'uncertain');
+  } finally {raw.close();}
+  assert.equal(f.writer.reconcile(r.operation).state,'uncertain');
+  assert.equal(f.lock.release(f.lease,3),true);
+  const next=f.lock.acquire({repo:f.repo,holder:'codex',job:'next',now:4,ttl:1000})!;
+  await assert.rejects(f.writer.write(next,f.request('rr13-new',next.fence),()=>5),/precedente da riconciliare/);
+  assert.equal(f.read(f.ref),f.base);assert.equal(f.read(f.markerRef),f.marker);
 });
