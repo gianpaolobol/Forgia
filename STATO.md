@@ -15,7 +15,7 @@ non pubblicata
 1. Proseguire secondo il piano di Codex; ogni nuova versione passa dalla revisione RV-01 di Claude (Issue #7)
 
 ## Blocchi
-- GIA-37: App dedicata e regola esclusiva qualificate sul solo pilota; dispatcher con approvazione firmata candidato (26/26 locali); CI/qualifica hosted del nuovo codice, RV-01 e attivazione produttiva pendenti.
+- GIA-37: App dedicata e regola esclusiva qualificate sul solo pilota; dispatcher firmato 26/26 locali e pilota reale verde (firma sintetica); RV-01 indipendente, trust provisioning e attivazione produttiva pendenti.
 - CI mirata, TypeScript e regressione completa verdi sulla precedente revisione codice b43d259; 370 PASS, 3 skip, loopback OK. Prove native e rilascio pendenti.
 
 ## Componenti condivisi
@@ -38,3 +38,5 @@ Segue la versione **1.1.0** (`LINEE_GUIDA.md`).
 - 2026-12-21 [Codex] Pilota reale https://github.com/gianpaolobol/forgia-writer-pilot: adapter HTTPS e recovery OK (50819769934), ruleset 30126402 e 30126592 attivi, 3 scritture token ordinario negate (50820203990). App privata registrata (ID 6328037), non installata: chiave privata e installazione limitata al pilota da completare con titolare; nessun bypass. Nessun merge/main produttivo.
 
 - 2026-12-21 [Codex] App pilota installata e limitata; 50826857223 positivo App, token revocato, 50827044350 negativo token ordinario GH013 (3/3). Nuovo gate firma indipendente candidato RD1–4, 26/26 locali. Nessun merge, produzione o rilascio.
+
+- 2026-12-21 [Codex] 50827907486: dispatcher con App qualificato su firma sintetica, npm ci/check/test verdi: 377 test, 374 PASS, 3 skip, zero fail; loopback OK, zero artefatti. #67 cumulativa verso main (321 commit/201 file, draft mergeable), #63/#65/#66 chiuse come superate, rami conservati; main invariato.
