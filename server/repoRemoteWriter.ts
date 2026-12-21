@@ -19,7 +19,7 @@ export type RemoteGitPort = Readonly<{
   repo: string; ref: string;
   observe(): Observation;
   prepare(request: Request, observed: Observation, fence: number): string;
-  pushAtomic(request: Request, marker: string): void;
+  pushAtomic(request: Request, marker: string, beforePush?: () => void): void;
 }>;
 
 type CommonTarget = Readonly<{repo: string; branch: string; stagingGitDir: string}>;
@@ -71,7 +71,7 @@ function createGitPort(config: CommonTarget, destination: Destination): RemoteGi
       {env: operationEnv, input, encoding: 'utf8', timeout: 5000, maxBuffer: 1024 * 1024,
         stdio: ['pipe', 'pipe', 'pipe']}).trim();
   }
-  function git(args: string[], input?: string, dir = staging) {
+  function git(args: string[], input?: string, dir = staging, beforeExecute?: () => void) {
     let operationEnv = env;
     if (destination.kind === 'github') {
       // Fresh, operator-owned bare staging only. Reject local config that
@@ -93,6 +93,7 @@ function createGitPort(config: CommonTarget, destination: Destination): RemoteGi
           GIT_CONFIG_VALUE_0: 'Authorization: Basic ' + Buffer.from('x-access-token:' + token, 'utf8').toString('base64')};
       }
     }
+    beforeExecute?.(); // Recheck after the credential broker, immediately before Git.
     try { return execute(args, input, dir, operationEnv); }
     catch { throw Error('Operazione Git non confermata.'); }
   }
@@ -134,10 +135,10 @@ function createGitPort(config: CommonTarget, destination: Destination): RemoteGi
     if (!sha.test(marker)) throw Error('Marker non valido.');
     return marker;
   }
-  function pushAtomic(request: Request, marker: string) {
+  function pushAtomic(request: Request, marker: string, beforePush?: () => void) {
     // Both refs advance together; remote non-fast-forward rejection protects
     // the append-only marker against a competing writer. No fallback push.
-    git(['push', '--atomic', '--porcelain', '--no-verify', url, request.commit + ':' + ref, marker + ':' + markerRef]);
+    git(['push', '--atomic', '--porcelain', '--no-verify', url, request.commit + ':' + ref, marker + ':' + markerRef], undefined, staging, beforePush);
   }
   return {repo, ref, observe, prepare, pushAtomic};
 }
@@ -195,15 +196,17 @@ export function openRemoteRepoWriter(lock: Lock, ledgerPath: string, port: Remot
         if (!matches(prior, lease, request)) throw Error('Chiave operazione già usata.');
         return prior;
       }
-      return lock.guardWrite(lease, clock, fence => {
+      return lock.guardWrite(lease, clock, (fence, assertActive) => {
         if (db.prepare("SELECT operation FROM forgia_remote_intent_v1 WHERE repo=? AND state<>'confirmed'").get(repo)) throw Error('Scrittura precedente da riconciliare.');
         const observed = port.observe();
         const marker = port.prepare(request, observed, fence);
         if (!sha.test(marker)) throw Error('Marker non valido.');
+        assertActive();
         const intent: Intent = {...request, repo, ref, holder: lease.holder, job: lease.job, fence, marker, state: 'dispatching'};
         record(intent); // committed to disk before any push
         try {
-          port.pushAtomic(request, marker);
+          assertActive();
+          port.pushAtomic(request, marker, assertActive);
           if (!verify(intent)) throw Error('Esito remoto non verificato.');
           return mark(intent.operation, 'confirmed');
         } catch {

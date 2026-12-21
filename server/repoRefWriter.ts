@@ -60,7 +60,7 @@ export function createLocalRepoRefWriter(lock: Lock, target: LocalTarget) {
     if (repoIdentity(lease.repo) !== repo) throw Error('Lease per altro repository.');
     const {expectedHead, commit} = request;
     if (!sha.test(expectedHead) || !sha.test(commit) || expectedHead === zero || commit === expectedHead) throw Error('SHA non validi.');
-    return lock.guardWrite(lease, clock, fence => {
+    return lock.guardWrite(lease, clock, (fence, assertActive) => {
       if (fenceOf(commit) !== fence) throw Error('Fence del commit non corrispondente.');
       // A single, direct child of the reviewed base: no history rewriting or merge.
       if (git(['rev-list', '--parents', '-n', '1', commit]) !== commit + ' ' + expectedHead) throw Error('Commit non fast-forward diretto.');
@@ -76,6 +76,7 @@ export function createLocalRepoRefWriter(lock: Lock, target: LocalTarget) {
         'option no-deref',
         'update ' + marker + ' ' + commit + ' ' + (previous ?? zero),
         'prepare', 'commit', ''].join('\n');
+      assertActive();
       try { git(['update-ref', '--stdin'], commands); }
       catch { throw Error('Scrittura Git non confermata: riconciliare prima di ripetere.'); }
       return {repo, ref, commit, fence};

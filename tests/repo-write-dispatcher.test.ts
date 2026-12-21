@@ -9,7 +9,7 @@ import {join} from 'node:path';
 import {openRepoWriteLock} from '../server/repoWriteLock.ts';
 import {createFixtureRemoteGitPort} from '../server/repoRemoteWriter.ts';
 import {createReviewedRepoDispatcher,repoReviewBytes} from '../server/repoWriteDispatcher.ts';
-function fixture(t: import('node:test').TestContext) {
+function fixture(t: import('node:test').TestContext,ttl=10000) {
   const d=mkdtempSync(join(tmpdir(),'forgia-review-')), stage=join(d,'s.git'), remote=join(d,'r.git');
   const repo='owner/forgia', branch='ai/codex/gate', ref='refs/heads/'+branch, markerRef='refs/heads/ai/forgia/fence';
   const env={...process.env,GIT_AUTHOR_NAME:'Fixture',GIT_AUTHOR_EMAIL:'fixture@localhost',GIT_COMMITTER_NAME:'Fixture',GIT_COMMITTER_EMAIL:'fixture@localhost'};
@@ -19,7 +19,7 @@ function fixture(t: import('node:test').TestContext) {
   const base=git(stage,['commit-tree',tree],'base\n');
   const marker=git(stage,['commit-tree',tree],'bootstrap\n\nForgia-Repository: '+repo+'\nForgia-Fence: 0\n');
   git(stage,['push','--atomic',remote,base+':'+ref,base+':refs/heads/main',marker+':'+markerRef]);
-  const lock=openRepoWriteLock(join(d,'lock.db')), lease=lock.acquire({repo,holder:'codex',job:'job',now:1,ttl:10000})!;
+  const lock=openRepoWriteLock(join(d,'lock.db')), lease=lock.acquire({repo,holder:'codex',job:'job',now:1,ttl})!;
   const commit=git(stage,['commit-tree',tree,'-p',base],'reviewed\n\nForgia-Fence: '+lease.fence+'\n');
   const a={version:1,repo,ref,holder:lease.holder,job:lease.job,fence:lease.fence,operation:'op',expectedHead:base,commit,reviewer:'claude',reviewId:'synthetic-review-1',issuedAt:1,expiresAt:5000};
   const key=generateKeyPairSync('ed25519'), rogue=generateKeyPairSync('ed25519');
@@ -57,6 +57,20 @@ test('RD3 expiry, future approval, same reviewer and revoked lease are denied',a
 test('RD4 approval expires during prepare: no push, durable uncertain intent remains blocked',async t=>{
   const f=fixture(t);let pushes=0;
   const dispatcher=f.make({...f.counted,prepare(req,obs,fence){const m=f.port.prepare(req,obs,fence);f.at(5000);return m;},pushAtomic(req,marker){pushes++;f.port.pushAtomic(req,marker);}});
+  await assert.rejects(dispatcher.dispatch(f.lease,f.a,f.signature),/riconciliazione/);assert.equal(pushes,0);f.unchanged();
+  assert.equal(dispatcher.reconcile(f.a.operation).state,'uncertain');
+});
+
+// [Codex] A valid independent signature cannot extend an expired lease.
+test('RD5 lease expires during preparation while approval still valid',async t=>{
+  const f=fixture(t,100);let pushes=0;
+  const dispatcher=f.make({...f.counted,prepare(req,obs,fence){const m=f.port.prepare(req,obs,fence);f.at(101);return m;},pushAtomic(req,marker){pushes++;f.port.pushAtomic(req,marker);}});
+  await assert.rejects(dispatcher.dispatch(f.lease,f.a,f.signature),/negata/);assert.equal(pushes,0);f.unchanged();
+});
+
+test('RD6 approval expires after intent and before Git invocation', async t=>{
+  const f=fixture(t); let pushes=0;
+  const dispatcher=f.make({...f.counted,pushAtomic(req,marker,beforePush){f.at(5000);beforePush?.();pushes++;f.port.pushAtomic(req,marker);}});
   await assert.rejects(dispatcher.dispatch(f.lease,f.a,f.signature),/riconciliazione/);assert.equal(pushes,0);f.unchanged();
   assert.equal(dispatcher.reconcile(f.a.operation).state,'uncertain');
 });

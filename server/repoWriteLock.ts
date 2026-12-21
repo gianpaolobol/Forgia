@@ -128,12 +128,16 @@ export function openRepoWriteLock(path: string) {
     // Punto reale di scrittura: verifica il lease e tiene il lock del database per tutta la scrittura,
     // così nessun altro processo può acquisire, revocare o scrivere finché `write` non termina.
     // `write` riceve il fence da propagare al sistema di destinazione (es. trailer del commit).
-    async guardWrite<T>(l: RepoLease, clock: () => number, write: (fence: number) => Promise<T> | T): Promise<T> {
+    async guardWrite<T>(l: RepoLease, clock: () => number, write: (fence: number, assertActive: () => void) => Promise<T> | T): Promise<T> {
       l = {...l, repo: repoIdentity(l.repo)};
       checkLease(l);
       if (inTx) throw Error('Scrittura annidata non ammessa.');
       begin();
-      let ok = false;
+      let ok = false, active = true;
+      const assertActive = () => {
+        const at = clock(); checkNow(at);
+        if (!active || !inTx || !valid(l, at)) throw Object.assign(Error('Lease non valido o scaduto: scrittura negata.'), {status: 409});
+      };
       try {
         const now = clock(); checkNow(now);
         if (!valid(l, now)) {
@@ -142,14 +146,14 @@ export function openRepoWriteLock(path: string) {
           throw Object.assign(Error('Lease non valido o revocato: scrittura negata.'), {status: 409});
         }
         audit(now, l.repo, l.holder, l.job, l.fence, 'write-start');
-        const v = await write(l.fence);
+        const v = await write(l.fence, assertActive);
         audit(clock(), l.repo, l.holder, l.job, l.fence, 'write-done');
         end(true); ok = true;
         return v;
       } catch (e) {
         if (inTx && !ok) { try { audit(clock(), l.repo, l.holder, l.job, l.fence, 'write-failed', 'esito da riconciliare; dettagli non registrati'); end(true); } catch { if (inTx) end(false); } }
         throw e;
-      }
+      } finally { active = false; }
     },
     status(repo: string) { return row(repoIdentity(repo)) ?? null; },
     auditTrail(repo: string) { return q('SELECT seq,at,holder,job,fence,event,detail FROM forgia_repo_audit_v1 WHERE repo=? ORDER BY seq').all(repoIdentity(repo)); },
