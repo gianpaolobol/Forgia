@@ -1,0 +1,30 @@
+name: Forgia repo lock — focused test
+
+on:
+  pull_request:
+    paths:
+      - 'server/repoWriteLock.ts'
+      - 'tests/repo-write-lock.test.ts'
+      - '.github/workflows/repo-write-lock.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: repo-write-lock-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lock-check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: node --experimental-strip-types --test tests/repo-write-lock.test.ts
