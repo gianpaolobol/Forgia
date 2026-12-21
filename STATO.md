@@ -35,4 +35,4 @@ Segue la versione **1.1.0** (`LINEE_GUIDA.md`).
 
 - 2026-12-21 [Codex] Regressione completa sul pilota: 373 test unitari/runner, 370 PASS, 3 skip, zero fail e loopback OK. Primo collaudo HTTPS interrotto prima della scrittura; compatibilità formato token stateless aggiornata, riprova necessaria. Ruleset append-only attivo sul solo pilota.
 
-- 2026-12-21 [Codex] Pilota reale https://github.com/gianpaolobol/forgia-writer-pilot: adapter HTTPS e recovery OK (50819769934), ruleset 30126402 e 30126592 attivi, 3 scritture token ordinario negate (50820203990). App dedicata attende conferma Mobile; non attivata, nessun bypass o chiave. Nessun merge/main produttivo.
+- 2026-12-21 [Codex] Pilota reale https://github.com/gianpaolobol/forgia-writer-pilot: adapter HTTPS e recovery OK (50819769934), ruleset 30126402 e 30126592 attivi, 3 scritture token ordinario negate (50820203990). App privata registrata (ID 6328037), non installata: chiave privata e installazione limitata al pilota da completare con titolare; nessun bypass. Nessun merge/main produttivo.
