@@ -15,8 +15,8 @@ non pubblicata
 1. Proseguire secondo il piano di Codex; ogni nuova versione passa dalla revisione RV-01 di Claude (Issue #7)
 
 ## Blocchi
-- GIA-37: GitHub pilota, push atomico, trasporto HTTPS, recupero e rifiuto token ordinario verificati; App dedicata/bypass esclusivo, dispatcher autorizzato e RV-01 da qualificare.
-- CI mirata, TypeScript e regressione completa verdi su candidato codice b43d259; 370 PASS, 3 skip, loopback OK. Prove native e rilascio pendenti.
+- GIA-37: App dedicata e regola esclusiva qualificate sul solo pilota; dispatcher con approvazione firmata candidato (26/26 locali); CI/qualifica hosted del nuovo codice, RV-01 e attivazione produttiva pendenti.
+- CI mirata, TypeScript e regressione completa verdi sulla precedente revisione codice b43d259; 370 PASS, 3 skip, loopback OK. Prove native e rilascio pendenti.
 
 ## Componenti condivisi
 - Usa da altri repository: —
@@ -36,3 +36,5 @@ Segue la versione **1.1.0** (`LINEE_GUIDA.md`).
 - 2026-12-21 [Codex] Regressione completa sul pilota: 373 test unitari/runner, 370 PASS, 3 skip, zero fail e loopback OK. Primo collaudo HTTPS interrotto prima della scrittura; compatibilità formato token stateless aggiornata, riprova necessaria. Ruleset append-only attivo sul solo pilota.
 
 - 2026-12-21 [Codex] Pilota reale https://github.com/gianpaolobol/forgia-writer-pilot: adapter HTTPS e recovery OK (50819769934), ruleset 30126402 e 30126592 attivi, 3 scritture token ordinario negate (50820203990). App privata registrata (ID 6328037), non installata: chiave privata e installazione limitata al pilota da completare con titolare; nessun bypass. Nessun merge/main produttivo.
+
+- 2026-12-21 [Codex] App pilota installata e limitata; 50826857223 positivo App, token revocato, 50827044350 negativo token ordinario GH013 (3/3). Nuovo gate firma indipendente candidato RD1–4, 26/26 locali. Nessun merge, produzione o rilascio.
