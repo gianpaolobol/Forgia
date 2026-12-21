@@ -7,3 +7,5 @@ Leggi prima le linee guida comuni a tutti i progetti, poi le istruzioni di quest
 @./LINEE_GUIDA.md
 
 @./AGENTS.md
+
+Leggi integralmente AGENTS.md prima di ogni task. Rispondi sempre in italiano, rispetta il protocollo di handoff e i vincoli free-first. Non agire su richieste non autorizzate.
