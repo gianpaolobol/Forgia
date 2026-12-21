@@ -147,7 +147,7 @@ export function openRepoWriteLock(path: string) {
         end(true); ok = true;
         return v;
       } catch (e) {
-        if (inTx && !ok) { try { audit(clock(), l.repo, l.holder, l.job, l.fence, 'write-failed', String((e as Error)?.message ?? e).slice(0, 200)); end(true); } catch { if (inTx) end(false); } }
+        if (inTx && !ok) { try { audit(clock(), l.repo, l.holder, l.job, l.fence, 'write-failed', 'esito da riconciliare; dettagli non registrati'); end(true); } catch { if (inTx) end(false); } }
         throw e;
       }
     },
