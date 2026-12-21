@@ -15,8 +15,8 @@ non pubblicata
 1. Proseguire secondo il piano di Codex; ogni nuova versione passa dalla revisione RV-01 di Claude (Issue #7)
 
 ## Blocchi
-- GIA-37: push atomico reale su GitHub pilota confermato; candidato trasporto HTTPS, enforcement credenziali/ruleset, dispatch e RV-01 da qualificare.
-- CI mirata e TypeScript verdi su #67 (primo SHA); regressione completa, prova hosted, native e rilascio ancora pendenti.
+- GIA-37: GitHub pilota, push atomico, trasporto HTTPS, recupero e rifiuto token ordinario verificati; App dedicata/bypass esclusivo, dispatcher autorizzato e RV-01 da qualificare.
+- CI mirata, TypeScript e regressione completa verdi su candidato codice b43d259; 370 PASS, 3 skip, loopback OK. Prove native e rilascio pendenti.
 
 ## Componenti condivisi
 - Usa da altri repository: —
@@ -33,4 +33,6 @@ Segue la versione **1.1.0** (`LINEE_GUIDA.md`).
 
 - 2026-12-21 [Codex] Pilota GitHub 50818354325: push atomico e rifiuto concorrente confermati. Adapter HTTPS candidato, 22/22 locali; App dedicata e protezione obbligatoria ancora da collaudare.
 
-- 2026-12-21 [Codex] Regressione completa sul pilota: 373 test unitari/runner, 370 PASS, 3 skip, zero fail e loopback OK. Primer collaudo HTTPS interrotto prima della scrittura; compatibilità formato token stateless aggiornata, riprova necessaria. Ruleset append-only attivo sul solo pilota.
+- 2026-12-21 [Codex] Regressione completa sul pilota: 373 test unitari/runner, 370 PASS, 3 skip, zero fail e loopback OK. Primo collaudo HTTPS interrotto prima della scrittura; compatibilità formato token stateless aggiornata, riprova necessaria. Ruleset append-only attivo sul solo pilota.
+
+- 2026-12-21 [Codex] Pilota reale https://github.com/gianpaolobol/forgia-writer-pilot: adapter HTTPS e recovery OK (50819769934), ruleset 30126402 e 30126592 attivi, 3 scritture token ordinario negate (50820203990). App dedicata attende conferma Mobile; non attivata, nessun bypass o chiave. Nessun merge/main produttivo.
