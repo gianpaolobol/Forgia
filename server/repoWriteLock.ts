@@ -12,6 +12,18 @@ type LockRow = {repo: string; holder: string | null; job: string | null; fence: 
 
 const MAX_TTL = 600000;
 
+// Identità del repository normalizzata prima di creare/accedere al lease.
+// GitHub tratta owner e nome repository senza distinzione di maiuscole:
+// altrimenti "owner/Forgia" e "OWNER/forgia" aggirerebbero il lock.
+// I nomi brevi restano ammessi per retrocompatibilità con i test locali.
+export function repoIdentity(value: unknown): string {
+  if (typeof value !== 'string' || value.length < 1 || value.length > 200 ||
+      !/^[a-z0-9][a-z0-9_.-]*(?:\/[a-z0-9][a-z0-9_.-]*)?$/i.test(value)) {
+    throw Error('Repository non valido.');
+  }
+  return value.toLowerCase();
+}
+
 export function openRepoWriteLock(path: string) {
   const db = new DatabaseSync(path);
   db.exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
@@ -58,6 +70,7 @@ export function openRepoWriteLock(path: string) {
   return {
     // Restituisce il lease o null se il repository è già in scrittura da altri / job duplicato.
     acquire(o: {repo: string; holder: string; job: string; now: number; ttl: number; idempotencyKey?: string}): RepoLease | null {
+      o = {...o, repo: repoIdentity(o.repo)};
       checkStr(o.repo, 'Repository'); checkStr(o.holder, 'Holder'); checkStr(o.job, 'Job'); checkNow(o.now); checkTtl(o.ttl);
       if (o.idempotencyKey !== undefined) checkStr(o.idempotencyKey, 'Chiave');
       return tx(() => {
@@ -81,6 +94,7 @@ export function openRepoWriteLock(path: string) {
       });
     },
     renew(l: RepoLease, now: number, ttl: number): boolean {
+      l = {...l, repo: repoIdentity(l.repo)};
       checkLease(l); checkNow(now); checkTtl(ttl);
       return tx(() => {
         if (!valid(l, now)) { audit(now, l.repo, l.holder, l.job, l.fence, 'renew-rejected'); return false; }
@@ -90,6 +104,7 @@ export function openRepoWriteLock(path: string) {
       });
     },
     release(l: RepoLease, now: number): boolean {
+      l = {...l, repo: repoIdentity(l.repo)};
       checkLease(l); checkNow(now);
       return tx(() => {
         if (!valid(l, now)) { audit(now, l.repo, l.holder, l.job, l.fence, 'release-rejected'); return false; }
@@ -100,6 +115,7 @@ export function openRepoWriteLock(path: string) {
     },
     // Revoca effettiva: il fence avanza, quindi ogni lease emesso prima diventa inutilizzabile.
     revoke(repo: string, now: number, by: string, reason: string): number {
+      repo = repoIdentity(repo);
       checkStr(repo, 'Repository'); checkNow(now); checkStr(by, 'Autore');
       return tx(() => {
         const r = row(repo);
@@ -113,6 +129,7 @@ export function openRepoWriteLock(path: string) {
     // così nessun altro processo può acquisire, revocare o scrivere finché `write` non termina.
     // `write` riceve il fence da propagare al sistema di destinazione (es. trailer del commit).
     async guardWrite<T>(l: RepoLease, clock: () => number, write: (fence: number) => Promise<T> | T): Promise<T> {
+      l = {...l, repo: repoIdentity(l.repo)};
       checkLease(l);
       if (inTx) throw Error('Scrittura annidata non ammessa.');
       begin();
@@ -134,8 +151,8 @@ export function openRepoWriteLock(path: string) {
         throw e;
       }
     },
-    status(repo: string) { return row(repo) ?? null; },
-    auditTrail(repo: string) { return q('SELECT seq,at,holder,job,fence,event,detail FROM forgia_repo_audit_v1 WHERE repo=? ORDER BY seq').all(repo); },
+    status(repo: string) { return row(repoIdentity(repo)) ?? null; },
+    auditTrail(repo: string) { return q('SELECT seq,at,holder,job,fence,event,detail FROM forgia_repo_audit_v1 WHERE repo=? ORDER BY seq').all(repoIdentity(repo)); },
     close() { db.close(); },
   };
 }
