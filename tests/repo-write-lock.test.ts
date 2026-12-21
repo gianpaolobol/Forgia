@@ -135,3 +135,17 @@ process.stdout.write(JSON.stringify(l)); process.kill(process.pid, 'SIGKILL');`)
   await assert.rejects(lock.guardWrite(dead, Date.now, () => 1), /negata/);
   lock.close(); rmSync(d, {recursive: true});
 });
+
+
+test('RL9 identità GitHub case-insensitive e nomi di repository invalidi non aggirano il lock', async () => {
+  const d = dir(); const lock = openRepoWriteLock(join(d, 'l.db'));
+  try {
+    const a = lock.acquire({repo: 'gianpaolobol/Forgia',holder: 'codex',job: 'j1',now: 100,ttl: 1000})!;
+    assert.equal(a.repo, 'gianpaolobol/forgia');
+    const b = lock.acquire({repo: 'GIANPAOLOBOL/forgia',holder: 'claude',job: 'j2',now: 101,ttl: 1000});
+    assert.equal(b, null, 'stesso repo con lettere diverse non è un lock indipendente');
+    assert.equal(lock.status('GIANPAOLOBOL/FORGIA')?.holder, 'codex');
+    assert.throws(() => lock.acquire({repo: '../forgia',holder: 'x',job: 'j3',now: 100,ttl: 1000}), /Repository non valido/);
+    await assert.rejects(lock.guardWrite({...a, repo: '../forgia'}, () => 110, () => 1), /Repository non valido/);
+  } finally { lock.close(); rmSync(d, {recursive: true}); }
+});
