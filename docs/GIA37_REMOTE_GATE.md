@@ -1,4 +1,4 @@
-# GIA-37 — remote write gate / candidate (2026-12-21)
+# [Codex] GIA-37 — remote write gate / candidate (2026-12-21)
 
 Status: not production-qualified. Builds on the consolidated GIA-37 candidate.
 `server/repoRemoteWriter.ts` adds a synchronous Git transport for trusted,
@@ -29,11 +29,12 @@ is accessed via Git protocol (file transport), not direct ref mutation.
 
 ## Tests
 
-RR1–RR5 run in the existing lock suite with Node 24, real Git repositories
+RR1–RR6 run in the existing lock suite with Node 24, real Git repositories
 and SQLite: success and persistence, wrong/fenced/revoked requests,
 response lost after successful push and recovery, conflicting marker update
 across branches rejecting the entire transaction, absent marker and remote
-with atomic capability disabled. Local total: 20/20 (RL1–9, RW1–6, RR1–5).
+with atomic capability disabled, and abrupt worker exit after a successful push
+with a durable dispatching intent. Local total: 21/21 (RL1–9, RW1–6, RR1–6).
 
 ## Required before hosted activation (GIA-37 remains open)
 

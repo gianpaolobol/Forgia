@@ -150,7 +150,7 @@ test('RL9 identità GitHub case-insensitive e nomi di repository invalidi non ag
   } finally { lock.close(); rmSync(d, {recursive: true}); }
 });
 
-// Remote transport tests use two physically distinct bare Git repos and a
+// [Codex] Remote transport tests use two physically distinct bare Git repos and a
 // separate persistent intent ledger: no provider credentials or network.
 import {execFileSync} from 'node:child_process';
 import {createFixtureRemoteGitPort, openRemoteRepoWriter} from '../server/repoRemoteWriter.ts';
@@ -276,4 +276,28 @@ test('RR5 absent remote marker or atomic capability fails closed, no fallback', 
   assert.equal(f.read(f.ref), f.base);
   assert.equal(f.read(f.markerRef), f.marker);
   assert.equal(f.writer.reconcile(r.operation).state, 'uncertain');
+});
+
+test('RR6 abrupt process exit after atomic push leaves a durable dispatching intent', async t => {
+  const f = remoteFixture(t);
+  const r = f.request('rr6', f.lease.fence);
+  const source = `
+    import {openRepoWriteLock} from ${JSON.stringify(new URL('../server/repoWriteLock.ts', import.meta.url).href)};
+    import {createFixtureRemoteGitPort,openRemoteRepoWriter} from ${JSON.stringify(new URL('../server/repoRemoteWriter.ts', import.meta.url).href)};
+    const lock = openRepoWriteLock(${JSON.stringify(join(f.d, 'lock.db'))});
+    const port = createFixtureRemoteGitPort(${JSON.stringify({repo: f.repo, branch: f.branch, stagingGitDir: f.staging, remoteGitDir: f.remote})});
+    const writer = openRemoteRepoWriter(lock, ${JSON.stringify(f.ledger)}, {...port, pushAtomic(r, marker) {
+      port.pushAtomic(r, marker);
+      process.exit(41);
+    }});
+    await writer.write(${JSON.stringify(f.lease)}, ${JSON.stringify(r)}, () => 2);
+  `;
+  assert.throws(() => execFileSync(process.execPath, ['--experimental-strip-types', '--input-type=module', '--eval', source],
+    {stdio: 'pipe', timeout: 10000}), (e: unknown) => (e as {status?: number}).status === 41);
+  assert.equal(f.read(f.ref), r.commit);
+  assert.equal((await f.writer.write(f.lease, r, () => 3)).state, 'dispatching');
+  // A fresh worker reconciles the recorded exact target/marker without pushing.
+  const reopened = openRemoteRepoWriter(f.lock, f.ledger, f.port);
+  try { assert.equal(reopened.reconcile(r.operation).state, 'confirmed'); }
+  finally { reopened.close(); }
 });

@@ -1,3 +1,4 @@
+// [Codex] GIA-37 — remote write gate candidate (2026-12-21).
 import {execFileSync} from 'node:child_process';
 import {realpathSync} from 'node:fs';
 import {isAbsolute} from 'node:path';
