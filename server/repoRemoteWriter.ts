@@ -31,6 +31,12 @@ export function createFixtureRemoteGitPort(config: CommonTarget & Readonly<{remo
   return createGitPort(config, {kind: 'fixture', remoteGitDir: config.remoteGitDir});
 }
 
+// GitHub documents the 2026 stateless ghs_APPID_JWT format. This is
+// syntactic validation only; the trusted broker authenticates the scope.
+export function isGitHubInstallationToken(value: unknown): value is string {
+  return typeof value === 'string' && /^ghs_[A-Za-z0-9._-]{16,8192}$/.test(value);
+}
+
 // Operator-only, candidate GitHub HTTPS transport. The broker supplies a
 // short-lived installation token scoped to this repository. No token in a
 // URL, argv, Git config file, logs, database, or agent inputs. Isolation and
@@ -66,27 +72,29 @@ function createGitPort(config: CommonTarget, destination: Destination): RemoteGi
         stdio: ['pipe', 'pipe', 'pipe']}).trim();
   }
   function git(args: string[], input?: string, dir = staging) {
-    try {
-      if (destination.kind === 'github') {
-        // Fresh, operator-owned bare staging only. Reject local config that
-        // could rewrite URLs, load includes, change TLS or select helpers.
-        const keys = execute(['config', '--local', '--no-includes', '--name-only', '--list'], undefined, dir, env);
-        if (keys.split('\n').filter(Boolean).some(key => !allowedLocalConfig.has(key.toLowerCase()))) throw Error('Configurazione Git locale non autorizzata.');
-        if (networkArgs.has(args[0])) {
-          const token = destination.installationToken();
-          if (typeof token !== 'string' || !/^ghs_[A-Za-z0-9_-]{16,512}$/.test(token)) throw Error('Token installazione non valido.');
-          // Scope the extra header to the canonical repository HTTPS URL.
-          // Local config is audited above; system/global config and
-          // inherited GIT_*, proxy, trace and credential helpers are absent.
-          const networkEnv: NodeJS.ProcessEnv = {...env,
-            GIT_CONFIG_COUNT: '1',
-            GIT_CONFIG_KEY_0: 'http.' + url + '.extraHeader',
-            GIT_CONFIG_VALUE_0: 'Authorization: Basic ' + Buffer.from('x-access-token:' + token, 'utf8').toString('base64')};
-          return execute(args, input, dir, networkEnv);
-        }
+    let operationEnv = env;
+    if (destination.kind === 'github') {
+      // Fresh, operator-owned bare staging only. Reject local config that
+      // could rewrite URLs, load includes, change TLS or select helpers.
+      let keys: string;
+      try { keys = execute(['config', '--local', '--no-includes', '--name-only', '--list'], undefined, dir, env); }
+      catch { throw Error('Configurazione Git locale non verificabile.'); }
+      if (keys.split('\n').filter(Boolean).some(key => !allowedLocalConfig.has(key.toLowerCase()))) throw Error('Configurazione Git locale non autorizzata.');
+      if (networkArgs.has(args[0])) {
+        let token: string;
+        try { token = destination.installationToken(); }
+        catch { throw Error('Broker GitHub non disponibile.'); }
+        if (!isGitHubInstallationToken(token)) throw Error('Token installazione non valido.');
+        // Scope the extra header to canonical HTTPS. Never log the exception
+        // or the environment, command output, raw credential or headers.
+        operationEnv = {...env,
+          GIT_CONFIG_COUNT: '1',
+          GIT_CONFIG_KEY_0: 'http.' + url + '.extraHeader',
+          GIT_CONFIG_VALUE_0: 'Authorization: Basic ' + Buffer.from('x-access-token:' + token, 'utf8').toString('base64')};
       }
-      return execute(args, input, dir, env);
-    } catch { throw Error('Operazione Git non confermata.'); }
+    }
+    try { return execute(args, input, dir, operationEnv); }
+    catch { throw Error('Operazione Git non confermata.'); }
   }
   for (const dir of remote ? [staging, remote] : [staging]) {
     if (git(['rev-parse', '--is-bare-repository'], undefined, dir) !== 'true') throw Error('Repository bare obbligatorio.');

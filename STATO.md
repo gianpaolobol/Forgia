@@ -32,3 +32,5 @@ Segue la versione **1.1.0** (`LINEE_GUIDA.md`).
 - 2026-12-21 [Codex] PR #67: candidato remoto con ledger durevole, 21/21 test locali (RL1–9/RW1–6/RR1–6); primo SHA CI 14/14, linee guida OK, nessun artefatto. Main invariato; GIA-35 criterio CI gratuita soddisfatto per Forgia pubblica. Nessun merge o attivazione.
 
 - 2026-12-21 [Codex] Pilota GitHub 50818354325: push atomico e rifiuto concorrente confermati. Adapter HTTPS candidato, 22/22 locali; App dedicata e protezione obbligatoria ancora da collaudare.
+
+- 2026-12-21 [Codex] Regressione completa sul pilota: 373 test unitari/runner, 370 PASS, 3 skip, zero fail e loopback OK. Primer collaudo HTTPS interrotto prima della scrittura; compatibilità formato token stateless aggiornata, riprova necessaria. Ruleset append-only attivo sul solo pilota.
