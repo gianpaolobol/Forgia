@@ -122,3 +122,11 @@ test('RW6 destination rejects a stale restored lock database on a different bran
     assert.equal(f.last(),c);
   } finally {restored.close();f.close();}
 });
+
+// [Codex] A lease that expires during local Git validation cannot move either ref.
+test('RW7 lease expires before atomic local update',linuxOnly,async()=>{
+  const f=fixture();try {const lease=f.take();const commit=f.commit(f.root,lease.fence);let checks=0;
+  await assert.rejects(f.write(lease,{expectedHead:f.root,commit},()=>checks++===0?100:1100),/negata/);
+  assert.equal(f.head(),f.root);assert.throws(()=>f.last());}finally{f.close();}
+});
+

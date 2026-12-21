@@ -74,7 +74,7 @@ export function createReviewedRepoDispatcher(lock: ReturnType<typeof openRepoWri
       // uncertain/fail-closed; an operator must reconcile, never replay blindly.
       const gated: RemoteGitPort = {...port,
         prepare(request, observed, fence) {check(); return port.prepare(request,observed,fence);},
-        pushAtomic(request, marker) {check(); port.pushAtomic(request,marker);}};
+        pushAtomic(request, marker, beforePush) {check(); port.pushAtomic(request,marker,()=>{beforePush?.();check();});}};
       const remote = openRemoteRepoWriter(lock,ledgerPath,gated);
       try { return await remote.write(lease,{operation:a.operation,expectedHead:a.expectedHead,commit:a.commit},clock); }
       finally { remote.close(); }

@@ -320,3 +320,19 @@ test('RR7 hosted transport refuses branch main and URL rewriting before credenti
   assert.throws(() => port.observe(), /Configurazione Git locale non autorizzata/);
   assert.equal(requested, 1, 'untrusted local config refused before broker');
 });
+
+// [Codex] Lease validity must be rechecked after preparation, before push.
+test('RR8 expired lease during preparation cannot write either real ref', async t => {
+  const f = remoteFixture(t); let now = 2, pushes = 0;
+  const writer = openRemoteRepoWriter(f.lock,f.ledger,{...f.port,prepare(req,obs,fence){const marker=f.port.prepare(req,obs,fence);now=5001;return marker;},pushAtomic(req,marker){pushes++;f.port.pushAtomic(req,marker);}});
+  try {await assert.rejects(writer.write(f.lease,f.request('rr8',f.lease.fence),()=>now),/negata/);assert.equal(pushes,0);assert.equal(f.read(f.ref),f.base);assert.equal(f.read(f.markerRef),f.marker);}
+  finally {writer.close();}
+});
+
+test('RR9 expiry after intent and before Git leaves uncertain intent and no ref writes', async t => {
+  const f = remoteFixture(t); let now = 2, pushes = 0;
+  const writer = openRemoteRepoWriter(f.lock,f.ledger,{...f.port,pushAtomic(req,marker,beforePush){now=5001;beforePush?.();pushes++;f.port.pushAtomic(req,marker);}});
+  const r=f.request('rr9',f.lease.fence);
+  try {await assert.rejects(writer.write(f.lease,r,()=>now),/riconciliazione/);assert.equal(pushes,0);assert.equal(f.read(f.ref),f.base);assert.equal(f.read(f.markerRef),f.marker);assert.equal(writer.reconcile(r.operation).state,'uncertain');}
+  finally {writer.close();}
+});
