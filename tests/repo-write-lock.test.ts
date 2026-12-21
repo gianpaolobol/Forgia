@@ -336,3 +336,24 @@ test('RR9 expiry after intent and before Git leaves uncertain intent and no ref 
   try {await assert.rejects(writer.write(f.lease,r,()=>now),/riconciliazione/);assert.equal(pushes,0);assert.equal(f.read(f.ref),f.base);assert.equal(f.read(f.markerRef),f.marker);assert.equal(writer.reconcile(r.operation).state,'uncertain');}
   finally {writer.close();}
 });
+
+// [Codex] Exercise the canonical hosted adapter, not only a stub RemoteGitPort.
+// A network-blocking git shim makes the test fail safely if push is attempted.
+test('RR10 hosted adapter rechecks after broker and before starting git push', async t => {
+  const {createGitHubRemoteGitPort} = await import('../server/repoRemoteWriter.ts');
+  const f = remoteFixture(t);
+  const oldPath = process.env.PATH;
+  const realGit = execFileSync('which',['git'],{encoding:'utf8'}).trim();
+  const shim = join(f.d,'git');
+  const attempted = join(f.d,'network-attempt');
+  writeFileSync(shim, '#!/bin/sh\nfor arg in "$@"; do\n case "$arg" in push|fetch|ls-remote) printf blocked > '+JSON.stringify(attempted)+'; exit 97;; esac\ndone\nexec '+JSON.stringify(realGit)+' "$@"\n', {mode:0o700});
+  let brokerCalls=0, now=2;
+  const denied=Error('synthetic approval expired after broker');
+  try {
+    process.env.PATH=f.d+':'+(oldPath??'/usr/bin:/bin');
+    const port=createGitHubRemoteGitPort({repo:f.repo,branch:f.branch,stagingGitDir:f.staging,installationToken:()=>{brokerCalls++; now=3; return 'ghs_'+'x'.repeat(36);}});
+    assert.throws(()=>port.pushAtomic(f.request('rr10',f.lease.fence),f.marker,()=>{assert.equal(now,3);throw denied;}),e=>e===denied);
+    assert.equal(brokerCalls,1);
+    assert.throws(()=>readFileSync(attempted),{code:'ENOENT'});
+  } finally {if(oldPath===undefined)delete process.env.PATH;else process.env.PATH=oldPath;}
+});

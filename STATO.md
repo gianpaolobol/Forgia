@@ -42,3 +42,5 @@ Segue la versione **1.1.0** (`LINEE_GUIDA.md`).
 - 2026-12-21 [Codex] 50827907486: dispatcher con App qualificato su firma sintetica, npm ci/check/test verdi: 377 test, 374 PASS, 3 skip, zero fail; loopback OK, zero artefatti. #67 cumulativa verso main (321 commit/201 file, draft mergeable), #63/#65/#66 chiuse come superate, rami conservati; main invariato.
 
 - 2026-12-21 [Codex] Correzione P0 separata per scadenza lease/firma durante PREPARE→PUSH: 5 test RED sulla base #67, 31/31 PASS su Git/SQLite locali Node 24.24.0. Nuovo candidato isolato; full CI, replica hosted e RV-01 pendenti; main e App pilota invariati.
+
+- 2026-12-21 [Codex] RR10: adattatore HTTPS canonico con broker sintetico e shim Git che blocca la rete, RED sulla base e GREEN sul fix; 32/32 mirati. Nessun token reale/effetto remoto. CI sul precedente commit verde; nuova CI e RV-01 pendenti.
