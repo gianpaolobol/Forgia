@@ -149,3 +149,131 @@ test('RL9 identità GitHub case-insensitive e nomi di repository invalidi non ag
     await assert.rejects(lock.guardWrite({...a, repo: '../forgia'}, () => 110, () => 1), /Repository non valido/);
   } finally { lock.close(); rmSync(d, {recursive: true}); }
 });
+
+// Remote transport tests use two physically distinct bare Git repos and a
+// separate persistent intent ledger: no provider credentials or network.
+import {execFileSync} from 'node:child_process';
+import {createFixtureRemoteGitPort, openRemoteRepoWriter} from '../server/repoRemoteWriter.ts';
+
+function remoteFixture(t: import('node:test').TestContext) {
+  const d = dir(), staging = join(d, 'staging.git'), remote = join(d, 'remote.git');
+  const repo = 'owner/forgia', branch = 'ai/codex/gate', otherBranch = 'ai/claude/gate';
+  const ref = 'refs/heads/' + branch, otherRef = 'refs/heads/' + otherBranch;
+  const markerRef = 'refs/heads/ai/forgia/fence', ledger = join(d, 'ledger.db');
+  const env = {...process.env, GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@localhost', GIT_COMMITTER_NAME: 'Test', GIT_COMMITTER_EMAIL: 'test@localhost'};
+  const git = (where: string, args: string[], input?: string) =>
+    execFileSync('git', ['--git-dir=' + where, ...args], {env, input, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe']}).trim();
+  for (const p of [staging, remote]) execFileSync('git', ['init', '--bare', p], {stdio: 'ignore'});
+  const tree = git(staging, ['mktree'], '');
+  const commit = (parent: string | null, message: string) => git(staging, ['commit-tree', tree, ...(parent ? ['-p', parent] : [])], message);
+  const base = commit(null, 'Initial\n');
+  const marker = commit(null, 'Bootstrap\n\nForgia-Repository: ' + repo + '\nForgia-Fence: 0\n');
+  git(staging, ['push', '--atomic', remote, base + ':' + ref, base + ':' + otherRef, base + ':refs/heads/main', marker + ':' + markerRef]);
+  const lock = openRepoWriteLock(join(d, 'lock.db'));
+  const port = createFixtureRemoteGitPort({repo, branch, stagingGitDir: staging, remoteGitDir: remote});
+  const writer = openRemoteRepoWriter(lock, ledger, port);
+  const lease = lock.acquire({repo, holder: 'codex', job: 'reviewed', now: 1, ttl: 5000})!;
+  const request = (operation: string, fence: number, expectedHead = base) =>
+    ({operation, expectedHead, commit: commit(expectedHead, operation + '\n\nForgia-Fence: ' + fence + '\n')});
+  const read = (r: string) => git(remote, ['rev-parse', r]);
+  t.after(() => { writer.close(); lock.close(); rmSync(d, {recursive: true, force: true}); });
+  return {d, staging, remote, repo, branch, otherBranch, ref, otherRef, markerRef, ledger, lock, port, writer, lease, request, base, marker, read, git, commit};
+}
+
+test('RR1 real atomic remote write, persistent idempotency, main remains unchanged', async t => {
+  const f = remoteFixture(t);
+  const r = f.request('rr1', f.lease.fence);
+  const out = await f.writer.write(f.lease, r, () => 2);
+  assert.equal(out.state, 'confirmed');
+  assert.equal(f.read(f.ref), r.commit);
+  assert.equal(f.read(f.markerRef), out.marker);
+  assert.equal(f.read('refs/heads/main'), f.base);
+  const reopened = openRemoteRepoWriter(f.lock, f.ledger, f.port);
+  try {
+    assert.deepEqual(await reopened.write(f.lease, r, () => 3), out);
+    await assert.rejects(reopened.write(f.lease, {...r, commit: f.base}, () => 3), /non valida/);
+    await assert.rejects(reopened.write({...f.lease, holder: 'claude'}, r, () => 3), /già usata/);
+  } finally { reopened.close(); }
+  assert.equal(f.read(f.markerRef), out.marker);
+  assert.equal(f.lock.release(f.lease, 3), true);
+  const next = f.lock.acquire({repo: f.repo, holder: 'codex', job: 'next', now: 4, ttl: 5000})!;
+  const r2 = f.request('rr1-next', next.fence, r.commit);
+  assert.equal((await f.writer.write(next, r2, () => 5)).state, 'confirmed');
+  assert.equal(f.read(f.ref), r2.commit);
+});
+
+test('RR2 revocation, wrong reviewed parent, wrong fence and protected branch are denied', async t => {
+  const f = remoteFixture(t);
+  const r = f.request('rr2', f.lease.fence);
+  await assert.rejects(f.writer.write(f.lease, f.request('wrong-fence', f.lease.fence + 1), () => 2), /non autorizzati/);
+  const bad = f.commit(null, 'not a direct child\n\nForgia-Fence: 1\n');
+  await assert.rejects(f.writer.write(f.lease, {...r, commit: bad}, () => 2), /non autorizzati/);
+  assert.throws(() => createFixtureRemoteGitPort({repo: f.repo, branch: 'main', stagingGitDir: f.staging, remoteGitDir: f.remote}), /non autorizzata/);
+  f.lock.revoke(f.repo, 2, 'operator', 'test');
+  await assert.rejects(f.writer.write(f.lease, r, () => 3), /negata/);
+  assert.equal(f.read(f.ref), f.base);
+  assert.equal(f.read(f.markerRef), f.marker);
+});
+
+test('RR3 timeout after remote success: no duplicate push, block new intent, recover on reopen', async t => {
+  const f = remoteFixture(t);
+  let pushes = 0;
+  const broken = openRemoteRepoWriter(f.lock, f.ledger, {...f.port, pushAtomic(r, marker) {
+    pushes++; f.port.pushAtomic(r, marker); throw Error('simulated lost response');
+  }});
+  const r = f.request('rr3', f.lease.fence);
+  try {
+    await assert.rejects(broken.write(f.lease, r, () => 2), /riconciliazione/);
+    assert.equal((await broken.write(f.lease, r, () => 3)).state, 'uncertain');
+    assert.equal(pushes, 1);
+    assert.equal(f.lock.release(f.lease, 4), true);
+    const next = f.lock.acquire({repo: f.repo, holder: 'codex', job: 'next', now: 5, ttl: 5000})!;
+    await assert.rejects(broken.write(next, f.request('rr3-next', next.fence, r.commit), () => 6), /precedente da riconciliare/);
+  } finally { broken.close(); }
+  const recovered = openRemoteRepoWriter(f.lock, f.ledger, f.port);
+  try {
+    assert.equal(recovered.reconcile(r.operation).state, 'confirmed');
+    assert.equal(f.read(f.ref), r.commit);
+  } finally { recovered.close(); }
+  assert.equal(pushes, 1);
+});
+
+test('RR4 competing remote marker update aborts the entire atomic push across branches', async t => {
+  const f = remoteFixture(t);
+  const competitor = createFixtureRemoteGitPort({repo: f.repo, branch: f.otherBranch, stagingGitDir: f.staging, remoteGitDir: f.remote});
+  const rival = f.request('rr4-rival', f.lease.fence);
+  const competingMarker = competitor.prepare(rival, competitor.observe(), f.lease.fence);
+  const race = openRemoteRepoWriter(f.lock, f.ledger, {...f.port, pushAtomic(req, marker) {
+    competitor.pushAtomic(rival, competingMarker);
+    f.port.pushAtomic(req, marker);
+  }});
+  const request = f.request('rr4', f.lease.fence);
+  try {
+    await assert.rejects(race.write(f.lease, request, () => 2), /riconciliazione/);
+    assert.equal(f.read(f.ref), f.base, 'rejected marker must prevent partial target update');
+    assert.equal(f.read(f.otherRef), rival.commit);
+    assert.equal(f.read(f.markerRef), competingMarker);
+    assert.equal(race.reconcile(request.operation).state, 'uncertain');
+  } finally { race.close(); }
+  // An old/restored independent local DB cannot reuse the remotely consumed fence.
+  const restored = openRepoWriteLock(join(f.d, 'restored.db'));
+  const writer = openRemoteRepoWriter(restored, join(f.d, 'restored-ledger.db'), f.port);
+  try {
+    const stale = restored.acquire({repo: f.repo, holder: 'codex', job: 'restore', now: 1, ttl: 5000})!;
+    await assert.rejects(writer.write(stale, f.request('restored', stale.fence), () => 2), /Fence remoto/);
+  } finally { writer.close(); restored.close(); }
+});
+
+test('RR5 absent remote marker or atomic capability fails closed, no fallback', async t => {
+  const f = remoteFixture(t);
+  f.git(f.remote, ['update-ref', '-d', f.markerRef]);
+  const r = f.request('rr5', f.lease.fence);
+  await assert.rejects(f.writer.write(f.lease, r, () => 2), /marker remoto assente/);
+  assert.equal(f.read(f.ref), f.base);
+  f.git(f.staging, ['push', f.remote, f.marker + ':' + f.markerRef]);
+  f.git(f.remote, ['config', 'receive.advertiseAtomic', 'false']);
+  await assert.rejects(f.writer.write(f.lease, r, () => 3), /riconciliazione/);
+  assert.equal(f.read(f.ref), f.base);
+  assert.equal(f.read(f.markerRef), f.marker);
+  assert.equal(f.writer.reconcile(r.operation).state, 'uncertain');
+});
