@@ -301,3 +301,19 @@ test('RR6 abrupt process exit after atomic push leaves a durable dispatching int
   try { assert.equal(reopened.reconcile(r.operation).state, 'confirmed'); }
   finally { reopened.close(); }
 });
+
+// [Codex] Hosted transport configuration checks; no network or real token.
+test('RR7 hosted transport refuses branch main and URL rewriting before credential access', async t => {
+  const {createGitHubRemoteGitPort} = await import('../server/repoRemoteWriter.ts');
+  const f = remoteFixture(t);
+  let requested = 0;
+  const broker = () => { requested++; return 'not-a-token'; };
+  assert.throws(() => createGitHubRemoteGitPort({repo: f.repo, branch: 'main', stagingGitDir: f.staging, installationToken: broker}), /non autorizzata/);
+  const port = createGitHubRemoteGitPort({repo: f.repo, branch: f.branch, stagingGitDir: f.staging, installationToken: broker});
+  assert.equal(requested, 0, 'construction does not request credentials');
+  assert.throws(() => port.observe(), /non confermata/);
+  assert.equal(requested, 1, 'invalid synthetic credential is rejected before network');
+  f.git(f.staging, ['config', 'url.file:///tmp/untrusted.insteadOf', 'https://github.com/']);
+  assert.throws(() => port.observe(), /non confermata/);
+  assert.equal(requested, 1, 'untrusted local config refused before broker');
+});

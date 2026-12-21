@@ -22,31 +22,73 @@ export type RemoteGitPort = Readonly<{
   pushAtomic(request: Request, marker: string): void;
 }>;
 
+type CommonTarget = Readonly<{repo: string; branch: string; stagingGitDir: string}>;
+type Destination = Readonly<{kind: 'fixture'; remoteGitDir: string}> |
+  Readonly<{kind: 'github'; installationToken: () => string}>;
+
 // Real git protocol against an operator-owned, separate bare repository.
-// The hosted transport is intentionally NOT enabled until credential isolation,
-// remote rulesets, atomic capability and bypass prevention are qualified.
-export function createFixtureRemoteGitPort(config: Readonly<{repo: string; branch: string; stagingGitDir: string; remoteGitDir: string}>): RemoteGitPort {
+export function createFixtureRemoteGitPort(config: CommonTarget & Readonly<{remoteGitDir: string}>): RemoteGitPort {
+  return createGitPort(config, {kind: 'fixture', remoteGitDir: config.remoteGitDir});
+}
+
+// Operator-only, candidate GitHub HTTPS transport. The broker supplies a
+// short-lived installation token scoped to this repository. No token in a
+// URL, argv, Git config file, logs, database, or agent inputs. Isolation and
+// credential provenance must still be enforced on the trusted writer host.
+export function createGitHubRemoteGitPort(config: CommonTarget & Readonly<{installationToken: () => string}>): RemoteGitPort {
+  if (typeof config.installationToken !== 'function') throw Error('Broker GitHub obbligatorio.');
+  return createGitPort(config, {kind: 'github', installationToken: config.installationToken});
+}
+
+function createGitPort(config: CommonTarget, destination: Destination): RemoteGitPort {
+  if (process.platform !== 'linux') throw Error('Writer remoto non collaudato su questa piattaforma.');
   const repo = repoIdentity(config.repo);
-  if (!repo.includes('/') || !branchName.test(config.branch) || !isAbsolute(config.stagingGitDir) || !isAbsolute(config.remoteGitDir)) throw Error('Destinazione non autorizzata.');
-  const staging = realpathSync(config.stagingGitDir), remote = realpathSync(config.remoteGitDir);
-  if (staging === remote) throw Error('Destinazione Git non separata.');
+  if (!repo.includes('/') || !branchName.test(config.branch) || !isAbsolute(config.stagingGitDir)) throw Error('Destinazione non autorizzata.');
+  const staging = realpathSync(config.stagingGitDir);
+  const remote = destination.kind === 'fixture' ?
+    (isAbsolute(destination.remoteGitDir) ? realpathSync(destination.remoteGitDir) : null) : null;
+  if (destination.kind === 'fixture' && (!remote || staging === remote)) throw Error('Destinazione Git non separata.');
   const ref = 'refs/heads/' + config.branch;
-  const url = pathToFileURL(remote).href;
+  const url = remote ? pathToFileURL(remote).href : 'https://github.com/' + repo + '.git';
   const env: NodeJS.ProcessEnv = {PATH: process.env.PATH ?? '/usr/bin:/bin', LC_ALL: 'C', NODE_ENV: 'production',
     GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_NO_REPLACE_OBJECTS: '1',
     GIT_GRAFT_FILE: '/dev/null', GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0',
     GIT_AUTHOR_NAME: 'Forgia', GIT_AUTHOR_EMAIL: 'forgia@localhost',
     GIT_COMMITTER_NAME: 'Forgia', GIT_COMMITTER_EMAIL: 'forgia@localhost'};
+  const networkArgs = new Set(['ls-remote', 'fetch', 'push']);
+  const allowedLocalConfig = new Set(['core.repositoryformatversion', 'core.filemode', 'core.bare',
+    'core.logallrefupdates', 'core.ignorecase', 'core.precomposeunicode']);
+  function execute(args: string[], input: string | undefined, dir: string, operationEnv: NodeJS.ProcessEnv) {
+    return execFileSync('git', ['--git-dir=' + dir, '-c', 'core.hooksPath=/dev/null',
+      '-c', 'protocol.allow=never', '-c', remote ? 'protocol.file.allow=always' : 'protocol.https.allow=always',
+      '-c', 'http.sslVerify=true', '-c', 'http.followRedirects=false', '-c', 'credential.helper=', ...args],
+      {env: operationEnv, input, encoding: 'utf8', timeout: 5000, maxBuffer: 1024 * 1024,
+        stdio: ['pipe', 'pipe', 'pipe']}).trim();
+  }
   function git(args: string[], input?: string, dir = staging) {
-    // No shell, inherited Git overrides, force updates or agent-provided URL.
     try {
-      return execFileSync('git', ['--git-dir=' + dir, '-c', 'core.hooksPath=/dev/null',
-        '-c', 'protocol.allow=never', '-c', 'protocol.file.allow=always', ...args],
-        {env, input, encoding: 'utf8', timeout: 5000, maxBuffer: 1024 * 1024,
-          stdio: ['pipe', 'pipe', 'pipe']}).trim();
+      if (destination.kind === 'github') {
+        // Fresh, operator-owned bare staging only. Reject local config that
+        // could rewrite URLs, load includes, change TLS or select helpers.
+        const keys = execute(['config', '--local', '--no-includes', '--name-only', '--list'], undefined, dir, env);
+        if (keys.split('\n').filter(Boolean).some(key => !allowedLocalConfig.has(key.toLowerCase()))) throw Error('Configurazione Git locale non autorizzata.');
+        if (networkArgs.has(args[0])) {
+          const token = destination.installationToken();
+          if (typeof token !== 'string' || !/^ghs_[A-Za-z0-9_-]{16,512}$/.test(token)) throw Error('Token installazione non valido.');
+          // Scope the extra header to the canonical repository HTTPS URL.
+          // Local config is audited above; system/global config and
+          // inherited GIT_*, proxy, trace and credential helpers are absent.
+          const networkEnv: NodeJS.ProcessEnv = {...env,
+            GIT_CONFIG_COUNT: '1',
+            GIT_CONFIG_KEY_0: 'http.' + url + '.extraHeader',
+            GIT_CONFIG_VALUE_0: 'Authorization: Basic ' + Buffer.from('x-access-token:' + token, 'utf8').toString('base64')};
+          return execute(args, input, dir, networkEnv);
+        }
+      }
+      return execute(args, input, dir, env);
     } catch { throw Error('Operazione Git non confermata.'); }
   }
-  for (const dir of [staging, remote]) {
+  for (const dir of remote ? [staging, remote] : [staging]) {
     if (git(['rev-parse', '--is-bare-repository'], undefined, dir) !== 'true') throw Error('Repository bare obbligatorio.');
   }
   git(['check-ref-format', ref]);

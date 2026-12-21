@@ -15,7 +15,7 @@ non pubblicata
 1. Proseguire secondo il piano di Codex; ogni nuova versione passa dalla revisione RV-01 di Claude (Issue #7)
 
 ## Blocchi
-- GIA-37: lock, writer locale e candidato remoto atomico su fixture bare; trasporto GitHub, enforcement credenziali/ruleset, dispatch reale e RV-01 da qualificare.
+- GIA-37: push atomico reale su GitHub pilota confermato; candidato trasporto HTTPS, enforcement credenziali/ruleset, dispatch e RV-01 da qualificare.
 - CI mirata e TypeScript verdi su #67 (primo SHA); regressione completa, prova hosted, native e rilascio ancora pendenti.
 
 ## Componenti condivisi
@@ -30,3 +30,5 @@ Segue la versione **1.1.0** (`LINEE_GUIDA.md`).
 - 2026-12-21 [Codex] Riconciliato il candidato Forgia con main senza merge su main; test mirati RL1–RL9/RW1–RW6 15/15 su Git locale e SQLite.
 
 - 2026-12-21 [Codex] PR #67: candidato remoto con ledger durevole, 21/21 test locali (RL1–9/RW1–6/RR1–6); primo SHA CI 14/14, linee guida OK, nessun artefatto. Main invariato; GIA-35 criterio CI gratuita soddisfatto per Forgia pubblica. Nessun merge o attivazione.
+
+- 2026-12-21 [Codex] Pilota GitHub 50818354325: push atomico e rifiuto concorrente confermati. Adapter HTTPS candidato, 22/22 locali; App dedicata e protezione obbligatoria ancora da collaudare.
