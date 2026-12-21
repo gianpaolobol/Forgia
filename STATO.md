@@ -15,7 +15,7 @@ non pubblicata
 1. Proseguire secondo il piano di Codex; ogni nuova versione passa dalla revisione RV-01 di Claude (Issue #7)
 
 ## Blocchi
-- GIA-37: App dedicata e regola esclusiva qualificate sul solo pilota; dispatcher firmato 26/26 locali e pilota reale verde (firma sintetica); RV-01 indipendente, trust provisioning e attivazione produttiva pendenti.
+- GIA-37: #68 qualificata sul solo pilota (380 PASS/3 skip); RV-01 Claude approva delta pilota, segnala B1/B2 per produzione. Correzione isolata 38/38 locali, nuova RV-01 e CI/pilota sul nuovo SHA, trust provisioning e cutover pendenti.
 - CI mirata, TypeScript e regressione completa verdi sulla precedente revisione codice b43d259; 370 PASS, 3 skip, loopback OK. Prove native e rilascio pendenti.
 
 ## Componenti condivisi
@@ -44,3 +44,5 @@ Segue la versione **1.1.0** (`LINEE_GUIDA.md`).
 - 2026-12-21 [Codex] Correzione P0 separata per scadenza lease/firma durante PREPARE→PUSH: 5 test RED sulla base #67, 31/31 PASS su Git/SQLite locali Node 24.24.0. Nuovo candidato isolato; full CI, replica hosted e RV-01 pendenti; main e App pilota invariati.
 
 - 2026-12-21 [Codex] RR10: adattatore HTTPS canonico con broker sintetico e shim Git che blocca la rete, RED sulla base e GREEN sul fix; 32/32 mirati. Nessun token reale/effetto remoto. CI sul precedente commit verde; nuova CI e RV-01 pendenti.
+
+- 2026-12-21 [Codex] RV-01 B1/B2: abort certo auditato, incertezza realmente ambigua invariata; lock DB dedicato e binding persistente. Tre RED sulla base #68 e SQLITE_BUSY riprodotto (5,293 s); 38/38 PASS Node 24 sul delta. Nessuna produzione, App o costo; dettagli in docs/GIA37_REMOTE_GATE.md.

@@ -47,6 +47,7 @@ export function createReviewedRepoDispatcher(lock: ReturnType<typeof openRepoWri
   if (!identity.test(reviewer) || !identity.test(writer) || reviewer === writer || publicKey.type !== 'public' ||
       publicKey.asymmetricKeyType !== 'ed25519' || !port.ref.startsWith('refs/heads/ai/' + writer + '/')) throw denial();
   const repo = repoIdentity(port.repo), ref = port.ref;
+  lock.bindRepository(repo); // Provision one dedicated DB before admitting leases.
   return {
     async dispatch(leaseValue: RepoLease, approval: unknown, signature: unknown) {
       // Validate and snapshot once before any external operation. Do not retain
@@ -70,12 +71,11 @@ export function createReviewedRepoDispatcher(lock: ReturnType<typeof openRepoWri
       };
       check();
       // Gate the actual write under guardWrite, including after potentially slow
-      // preparation. A denial after the durable intent is recorded remains
-      // uncertain/fail-closed; an operator must reconcile, never replay blindly.
+      // preparation. Only proven pre-transport denial is aborted; actual
+      // or ambiguous dispatch remains uncertain, never replayed.
       const gated: RemoteGitPort = {...port,
-        prepare(request, observed, fence) {check(); return port.prepare(request,observed,fence);},
-        pushAtomic(request, marker, beforePush) {check(); port.pushAtomic(request,marker,()=>{beforePush?.();check();});}};
-      const remote = openRemoteRepoWriter(lock,ledgerPath,gated);
+        prepare(request, observed, fence) {check(); return port.prepare(request,observed,fence);}};
+      const remote = openRemoteRepoWriter(lock,ledgerPath,gated,check);
       try { return await remote.write(lease,{operation:a.operation,expectedHead:a.expectedHead,commit:a.commit},clock); }
       finally { remote.close(); }
     },

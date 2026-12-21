@@ -55,6 +55,7 @@ export function createLocalRepoRefWriter(lock: Lock, target: LocalTarget) {
   }
   if (git(['rev-parse', '--is-bare-repository']) !== 'true') throw Error('Repository bare obbligatorio.');
   git(['check-ref-format', ref]);
+  lock.bindRepository(repo); // One lock file per canonical repository (RV-01 B2).
 
   return async function write(lease: RepoLease, request: RefWrite, clock: () => number = Date.now) {
     if (repoIdentity(lease.repo) !== repo) throw Error('Lease per altro repository.');
