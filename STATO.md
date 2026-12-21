@@ -15,7 +15,8 @@ non pubblicata
 1. Proseguire secondo il piano di Codex; ogni nuova versione passa dalla revisione RV-01 di Claude (Issue #7)
 
 ## Blocchi
-- Nessuno noto
+- GIA-37: App dedicata e regola esclusiva qualificate sul solo pilota; dispatcher firmato 26/26 locali e pilota reale verde (firma sintetica); RV-01 indipendente, trust provisioning e attivazione produttiva pendenti.
+- CI mirata, TypeScript e regressione completa verdi sulla precedente revisione codice b43d259; 370 PASS, 3 skip, loopback OK. Prove native e rilascio pendenti.
 
 ## Componenti condivisi
 - Usa da altri repository: —
@@ -26,3 +27,18 @@ Segue la versione **1.1.0** (`LINEE_GUIDA.md`).
 
 ## Registro aggiornamenti
 - 2026-11-26 [Claude] Prima compilazione dai contenuti del repository; le voci "da confermare" vanno verificate.
+- 2026-12-21 [Codex] Riconciliato il candidato Forgia con main senza merge su main; test mirati RL1–RL9/RW1–RW6 15/15 su Git locale e SQLite.
+
+- 2026-12-21 [Codex] PR #67: candidato remoto con ledger durevole, 21/21 test locali (RL1–9/RW1–6/RR1–6); primo SHA CI 14/14, linee guida OK, nessun artefatto. Main invariato; GIA-35 criterio CI gratuita soddisfatto per Forgia pubblica. Nessun merge o attivazione.
+
+- 2026-12-21 [Codex] Pilota GitHub 50818354325: push atomico e rifiuto concorrente confermati. Adapter HTTPS candidato, 22/22 locali; App dedicata e protezione obbligatoria ancora da collaudare.
+
+- 2026-12-21 [Codex] Regressione completa sul pilota: 373 test unitari/runner, 370 PASS, 3 skip, zero fail e loopback OK. Primo collaudo HTTPS interrotto prima della scrittura; compatibilità formato token stateless aggiornata, riprova necessaria. Ruleset append-only attivo sul solo pilota.
+
+- 2026-12-21 [Codex] Pilota reale https://github.com/gianpaolobol/forgia-writer-pilot: adapter HTTPS e recovery OK (50819769934), ruleset 30126402 e 30126592 attivi, 3 scritture token ordinario negate (50820203990). App privata registrata (ID 6328037), non installata: chiave privata e installazione limitata al pilota da completare con titolare; nessun bypass. Nessun merge/main produttivo.
+
+- 2026-12-21 [Codex] App pilota installata e limitata; 50826857223 positivo App, token revocato, 50827044350 negativo token ordinario GH013 (3/3). Nuovo gate firma indipendente candidato RD1–4, 26/26 locali. Nessun merge, produzione o rilascio.
+
+- 2026-12-21 [Codex] 50827907486: dispatcher con App qualificato su firma sintetica, npm ci/check/test verdi: 377 test, 374 PASS, 3 skip, zero fail; loopback OK, zero artefatti. #67 cumulativa verso main (321 commit/201 file, draft mergeable), #63/#65/#66 chiuse come superate, rami conservati; main invariato.
+
+- 2026-12-21 [Codex] Candidato F14 #61 riconciliato con #67 congelata 42a40707: 29 commit F14 divergenti, 31 file originari; due registri append-only conservati integralmente, test portfolio identico. 47/47 test notifiche locali Node 24.24.0, 21 blob sorgente/test verificati SHA; CI cumulativa e RV-01 pendenti, nessun provider o rilascio. 43 bozze duplicate chiuse senza merge o rimozione rami; #67, #61, #62 e #6 rimangono per review. Nessuna modifica main.
