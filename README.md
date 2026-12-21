@@ -1,5 +1,10 @@
 # Forgia
 
+<!-- inizio-riquadro-linee-guida -->
+> **Linee guida v1.1.0** — Questo progetto segue le linee guida comuni dei progetti di Gian Paolo Franceschini: leggi prima [`LINEE_GUIDA.md`](LINEE_GUIDA.md), poi [`AGENTS.md`](AGENTS.md) e [`STATO.md`](STATO.md).
+<!-- fine-riquadro-linee-guida -->
+
+
 > **Copyright © 2026 Gian Paolo Franceschini — All rights reserved for original proprietary contributions.** See [LICENSE.md](LICENSE.md). Third-party licenses and GitHub's permitted platform uses remain applicable.
 
 Creatore di app di Gian Paolo Franceschini. Client Expo/React Native per iOS, Android e web; gateway di sviluppo Node separato. Nessun servizio a pagamento configurato.
@@ -140,3 +145,41 @@ Il bridge richiede un gateway SQLite loopback che annunci durableModelPin e tras
 
 ### Recupero di una ricevuta web non confermata (candidato SQLite)
 Se il pannello ha salvato il marker prima del POST ma non la risposta, **Cerca ricevuta AI** esegue solo GET sul gateway SQLite loopback con sessione e chiave originarie. Una ricevuta ritrovata viene salvata prima del polling; se assente, errata o gateway incompatibile, non si ripete il POST. Il pilota HTTPS mobile e la coda JSON legacy non offrono questo recupero. Non è annullamento o autenticazione; il loopback rimane un confine fidato. Collaudo HTTP/UI completo ancora pendente.
+
+
+### Autorizzazione esplicita SQLite loopback (candidato, non release)
+Con coda già migrata e gateway arrestato, predisporre in `sqlite-loopback/accounts.json` uno snapshot privato con lo stesso schema dei tester pilota (UUID, SHA-256 del bearer casuale a 256 bit, scadenza ISO). Non salvare il bearer nel file o nel repository. Avviare con `FORGIA_SQLITE_LOCAL_AUTH=1` insieme all'opt-in SQLite; il marker auth-required impedisce il ritorno accidentale alla modalità fidata. Solo loopback, solo provider locali; niente TLS remoto, MFA o cloud. Client autorizzati devono inviare Authorization: Bearer e una chiave idempotente nel formato già previsto dal pilota; /plan non è disponibile. Il gateway ricontrolla il grant all'ammissione, lettura, recupero ricevuta, dispatch e durante l'esecuzione. La rotazione non attribuisce le vecchie ricevute al nuovo grant; il DB conserva solo il fingerprint, non il bearer. Revocare rimuovendo l'account o sostituendo la credenziale; usare scrittura atomica del file. Nessun risultato ambiguo viene ripetuto. I vecchi job senza grant non sono accessibili in modalità protetta e quelli in coda non vengono eseguiti. Prima di attivare, conservare backup offline e riconciliare eventuali code legacy; non rimuovere marker o file per aggirare la protezione. UI e bridge Superhandy senza credenziale restano incompatibili con questo opt-in fino a integrazione esplicita; ACL Windows e prove fisiche pendenti.
+
+### Bridge Superhandy con gateway SQLite protetto (candidato)
+Per i soli comandi `run-granted-local-spec` e `resume-granted-local-spec`, impostare `FORGIA_SUPERHANDY_GATEWAY_CREDENTIAL_FILE` al percorso di un file JSON privato fuori dal repo e dagli artefatti, con campi esatti `session` (UUID account minuscolo) e `bearer` (token casuale 256 bit, 64 caratteri hex minuscoli). Directory 0700/file 0600 su POSIX; ACL Windows da verificare. Il bridge rilegge e vincola il file all'intento, richiede modalità protetta, usa sessione autorizzata e idempotenza compatibile; la ripresa richiede grant e credenziale originali ed effettua solo GET. Rotazione/revoca non autorizzano un reinvio. Non è transazione atomica tra ledger e gateway, né prova TLS/MFA o identità agente. Nessuna esposizione. BSH12–14 da collaudare in CI.
+
+### Workspace web locale protetto (candidato)
+In Motori AI, immettere UUID account e codice locale del gateway SQLite protetto (entrambi in memoria, da reinserire dopo reload). Il gateway conferma l'account e la modalità prima di un nuovo invio o recupero protetto; le richieste dichiarano esplicitamente la modalità richiesta. Le ricevute conservano il contesto di account/modalità ma mai il bearer. Riprendere esclusivamente con l'account originale, senza ripetere POST. Il percorso standard con campi vuoti e il pilota HTTPS nativo restano distinti. Il profilo protetto non abilita cloud, TLS/MFA o accesso remoto; il workspace è ancora locale per un operatore fidato e non isola le conversazioni locali tra utenti. UW1–3 da collaudare.
+
+
+## Collaudo esplicito del provider locale sul candidato SQLite protetto
+
+Con Node 24, checkout Git pulito e `llama-server` reale già avviato **solo su 127.0.0.1:8080**, con modello locale e alias noto, eseguire:
+
+```bash
+node scripts/local-acceptance.mjs --confirm-local-runtime --model qwen2.5-0.5b-instruct
+```
+
+Confermare personalmente che il runtime sia reale, locale e senza inoltro cloud; il comando non scarica modelli, non avvia il runtime né usa chiavi cloud. La porta 8787 deve essere libera: non fermare automaticamente altri servizi. Il runner usa un archivio temporaneo, credenziali effimere, migrazione SQLite, inferenza non cached con pin esplicito, verifica del catalogo sintetico, riapertura del gateway, recupero idempotente e revoca. Rapporto JSON redatto con SHA e stadio di errore, exit nonzero su qualsiasi mancata verifica. Non inviare stdout del modello. Un esito positivo è evidenza del percorso verso il runtime dichiarato dall'operatore, non attestazione indipendente del binario/hardware, né benchmark, cloud, telefono fisico o RV-01. `npm run test:unit` collauda soltanto la logica del runner (LA1–LA3), senza contattare modelli. Il cloud rimane disabilitato nel gateway SQLite.
+
+
+### Candidato cloud esplicito SQLite (non attivato)
+Solo dopo review e CI, l'operatore può valutare un pilota API locale dedicato: `FORGIA_SQLITE_OPENROUTER_SESSION` identifica una singola sessione UUID autorizzata; richiede modalità SQLite protetta, quota/cache già migrate senza reinizializzazione, modello OpenRouter esplicito `:free` e chiave server autorizzata. Nessun auto/fallback cloud. GET /providers mantiene l'elenco UI locale e restituisce `durableCloudExplicit` solo alla sessione abilitata; POST /jobs richiede bearer, idempotency key, provider openrouter, expectedModel esatto e cloudConsent true. Non impostare questa variabile per prove sintetiche o per aggirare quote; tutti i writer legacy devono essere spenti. Nessuna attivazione o inferenza cloud reale attestata, UI/bridge restano locali. Rollback: rimuovere l'opt-in cloud mantenendo archivi SQLite e auth; non cancellare quota o cache. I job cloud in coda non vengono eseguiti in assenza della policy.
+
+
+### Collaudo reale OpenRouter gratuito — candidato, da autorizzare dopo review e CI
+
+Con Node 24 e checkout pulito, verificare personalmente il modello :free, il credito/limite gratuito effettivo dell'account e il budget residuo Forgia (almeno una richiesta), senza writer/gateway concorrenti. Non usare il runner per ripetere un tentativo incerto, aggirare quote, azzerare archivi reali o utilizzare altri account. Impostare la chiave autorizzata **solo** nell'ambiente privato del processo (OPENROUTER_API_KEY, mai in argomenti, shell history o repo); porta 8787 libera. Consenso esplicito all'invio del solo catalogo sintetico:
+
+```bash
+node scripts/cloud-acceptance.mjs --confirm-free-quota --consent-synthetic-cloud --model vendor/model:free
+```
+
+Sostituire l'ID di esempio con il modello realmente disponibile a costo zero. Il runner usa un archivio temporaneo sintetico con 19/20 slot già occupati per limitare il collaudo a una sola inferenza, senza modificare il ledger reale. Prima di un nuovo avvio riconciliare anche questo tentativo con le quote reali; non ripetere dopo un esito incerto. Evita il confine UTC, usa policy cloud esplicita e controlli prezzo del gateway, disabilita la chiave al riavvio, recupera la ricevuta via GET, verifica quota/cache persistite in sola lettura e revoca; nessun nuovo job cloud per provare la cache. Il riuso cache con nuova chiave resta coperto da EC2 sintetico. Rapporto redatto, uscita non-zero su errore o sospensione. Non prova gratuità dell'account indipendentemente dal controllo dell'operatore, collaudo fisico o RV-01. CA1–CA3 eseguiti dalla suite unit senza rete, il runner reale non viene avviato dalla CI.
+
+Il rapporto dei runner espone `dispatchMayHaveOccurred` (vero dal momento precedente al primo POST, anche se la risposta è persa) e `reconciliationRequired` (vero per ogni tentativo cloud iniziato). Prima di qualsiasi nuova prova cloud riconciliare il tentativo con il budget e le quote reali, anche se il runner fallisce o non riceve risposta. Un rapporto mancante dopo l'avvio non prova che non vi sia stato consumo. LA4–LA5 in `npm run test:integration` verificano il runner locale completo con fixture HTTP loopback, gateway e SQLite effettivi: una chiamata sintetica, recupero, revoca, errore senza retry; non sono un'inferenza reale né un'attestazione del modello. Eseguire su checkout pulito Node 24, porte 8080 e 8787 libere.

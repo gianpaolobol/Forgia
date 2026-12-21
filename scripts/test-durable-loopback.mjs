@@ -6,7 +6,7 @@ import {spawn,execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {createHash} from 'node:crypto';
 import {once} from 'node:events';
-import {mkdtemp,rm,writeFile,readFile,readdir} from 'node:fs/promises';
+import {mkdtemp,mkdir,rm,writeFile,readFile,readdir} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -48,6 +48,9 @@ try{
  await writeFile(join(dir,'jobs.v1.json'),'[]',{mode:0o600});
  await start({FORGIA_SQLITE_INITIALIZE:'1'});
  const providers=await (await request('/providers')).json();
+ assert.equal((await request('/providers',{headers:{'X-Forgia-Require-Auth':'1'}})).status,403);
+ assert.equal((await request('/jobs',{method:'POST',headers:{'X-Forgia-Require-Auth':'1','Content-Type':'application/json'},body:JSON.stringify({session,idea:'must not run',provider:'local'})})).status,403);
+ assert.equal(calls,0);
  assert.equal(providers.providers.find(p=>p.id==='local').configured,true);
  assert.ok(providers.providers.filter(p=>p.id!=='local'&&p.id!=='llamacpp').every(p=>!p.configured));
  assert.equal((await request('/providers',{headers:{origin:'https://untrusted.invalid'}})).status,403);
@@ -128,5 +131,82 @@ try{
  // A normal legacy launch must refuse an existing cutover directory.
  child=spawn(process.execPath,['--experimental-strip-types','server/main.ts'],{cwd:root,env:{...env,FORGIA_SQLITE_LOCAL:'0'},stdio:'ignore'});
  const [code]=await once(child,'exit');assert.notEqual(code,0);child=undefined;
- console.log('D3/BSH11 PASS: HTTP, routing, Superhandy CLI, local adapter fixture, SQLite persistence, restart, legacy guard.');
+ // Guarded loopback smoke on separate throwaway database, same synthetic local provider.
+ rateLimited=false;
+ const authDir=join(dir,'auth-fixture'),authEnv={FORGIA_DATA_DIR:authDir};
+ await mkdir(authDir,{mode:0o700});await writeFile(join(authDir,'jobs.v1.json'),'[]',{mode:0o600});
+ await start({...authEnv,FORGIA_SQLITE_INITIALIZE:'1'});await stop();
+ const token='a'.repeat(64),foreign='b'.repeat(64),other='00000000-0000-0000-0000-000000000002';
+ const account=(id,value)=>({id,sha256:createHash('sha256').update(value).digest('hex'),expiresAt:new Date(Date.now()+600000).toISOString()});
+ const accountPath=join(authDir,'sqlite-loopback','accounts.json');
+ await writeFile(accountPath,JSON.stringify([account(session,token),account(other,foreign)]),{mode:0o600});
+ const guarded={...authEnv,FORGIA_SQLITE_LOCAL_AUTH:'1'};
+ const authRequest=(path,credential,options={})=>request(path,{...options,headers:{...options.headers,Authorization:'Bearer '+credential,'X-Forgia-Require-Auth':'1'}});
+ const authPost=(payload,credential=token)=>authRequest('/jobs',credential,{method:'POST',headers:{'content-type':'application/json','idempotency-key':'p1:p2'},body:JSON.stringify(payload)});
+ const authLookup=(credential=token,s=session)=>authRequest('/jobs/receipt',credential,{headers:{'X-Forgia-Session':s,'Idempotency-Key':'p1:p2'}});
+ await start(guarded);
+ assert.equal((await request('/providers')).status,401);
+ assert.equal((await authRequest('/providers','c'.repeat(64))).status,401);
+ const capabilities=await (await authRequest('/providers',token)).json();
+ assert.equal(capabilities.durableAuthorizationRequired,true);assert.equal(capabilities.localDevelopmentOnly,true);assert.equal(capabilities.durableSession,session);
+ assert.equal((await (await authRequest('/providers',foreign)).json()).durableSession,other);
+ const preflight=await request('/providers',{method:'OPTIONS',headers:{origin:'http://127.0.0.1:8081','Access-Control-Request-Headers':'authorization,x-forgia-require-auth'}});
+ assert.equal(preflight.status,204);assert.match(preflight.headers.get('access-control-allow-headers'),/X-Forgia-Require-Auth/i);
+ assert.equal((await authPost({...body,session:other})).status,403);
+ const beforeAuth=calls;
+ const secured=await authPost({...body,provider:'local',expectedModel:'fixture-local'});
+ assert.equal(secured.status,202);const {id:securedId}=await secured.json();
+ assert.equal((await (await authPost({...body,provider:'local',expectedModel:'fixture-local'})).json()).id,securedId);
+ assert.deepEqual(await (await authLookup()).json(),{id:securedId});
+ assert.equal((await authLookup(foreign)).status,404);
+ assert.equal((await authRequest('/jobs/'+securedId,foreign)).status,404);
+ assert.equal((await request('/jobs/'+securedId)).status,401);
+ let securedResult;
+ for(let i=0;i<100;i++){
+  const r=await authRequest('/jobs/'+securedId,token);assert.equal(r.status,200);
+  const j=await r.json();if(j.status==='done'||j.status==='failed'){securedResult=j;break;}await delay(50);
+ }
+ assert.equal(securedResult?.status,'done');assert.deepEqual(securedResult.result.spec,spec);assert.equal(calls,beforeAuth+1);
+ await stop();await start(guarded);
+ assert.deepEqual(await (await authRequest('/jobs/'+securedId,token)).json(),securedResult);
+ assert.deepEqual(await (await authLookup()).json(),{id:securedId});
+ // Protected bridge: real CLI, HTTP and SQLite; synthetic local provider.
+ const credentialPath=join(authDir,'bridge-credential.json');
+ await writeFile(credentialPath,JSON.stringify({session,bearer:token}),{mode:0o600});
+ const protectedCli=async(...args)=>JSON.parse((await promisify(execFile)(process.execPath,['--experimental-strip-types','scripts/superhandy.ts',...args],{cwd:root,env:{...env,...authEnv,FORGIA_SUPERHANDY_GATEWAY_CREDENTIAL_FILE:credentialPath},timeout:15000})).stdout);
+ const protectedBaseline=await protectedCli('init','guarded',planPath);
+ await protectedCli('approve','guarded','reviewer',protectedBaseline,reviewHash);
+ const protectedGrant=join(authDir,'bridge-grant.json');
+ await writeFile(protectedGrant,JSON.stringify({version:1,baselineSha:protectedBaseline,actor:'one',taskId:'spec',provider:'local',model:'fixture-local',expiresAt:Date.now()+600000}),{mode:0o600});
+ const protectedResult=await protectedCli('run-granted-local-spec','guarded','one','spec','local',protectedGrant);
+ assert.equal(protectedResult.status,'submitted');
+ assert.equal(calls,beforeAuth+2);
+ const protectedArtifacts=join(authDir,'superhandy','guarded-artifacts');
+ for(const name of await readdir(protectedArtifacts)){const raw=await readFile(join(protectedArtifacts,name),'utf8');assert.ok(!raw.includes(token));}
+ assert.equal((await authRequest('/jobs/'+protectedResult.jobId,foreign)).status,404);
+ await protectedCli('review','guarded','reviewer','spec',protectedResult.evidence,'accept',reviewHash);
+ await writeFile(accountPath,JSON.stringify([account(session,foreign)]));
+ assert.equal((await authRequest('/jobs/'+securedId,token)).status,401);
+ assert.equal((await authRequest('/jobs/'+securedId,foreign)).status,404);
+ assert.equal((await authLookup(foreign)).status,404);
+ assert.equal(calls,beforeAuth+2);
+ await stop();
+ child=spawn(process.execPath,['--experimental-strip-types','server/main.ts'],{cwd:root,env:{...env,...authEnv},stdio:'ignore'});
+ const [downgrade]=await once(child,'exit');assert.notEqual(downgrade,0);child=undefined;
+ // EC3: opt-in and session-scoped API capability on the real HTTP process.
+ // No cloud job submitted and no real key or provider network request.
+ await writeFile(accountPath,JSON.stringify([account(session,token),account(other,foreign)]),{mode:0o600});
+ const cloudEnv={...guarded,FORGIA_SQLITE_CLOUD_STATE:'1'};
+ await start({...cloudEnv,FORGIA_SQLITE_CLOUD_INITIALIZE:'1'});await stop();
+ await start({...cloudEnv,FORGIA_SQLITE_OPENROUTER_SESSION:session,OPENROUTER_MODEL:'fixture/model:free',OPENROUTER_API_KEY:'synthetic'});
+ const ownCloud=await (await authRequest('/providers',token)).json();
+ assert.deepEqual(ownCloud.durableCloudExplicit,{provider:'openrouter',model:'fixture/model:free'});
+ assert.equal(ownCloud.providers.find(p=>p.id==='openrouter').configured,false);
+ assert.equal((await (await authRequest('/providers',foreign)).json()).durableCloudExplicit,undefined);
+ assert.equal((await request('/providers')).status,401);
+ await stop();await start(cloudEnv);
+ assert.equal((await (await authRequest('/providers',token)).json()).durableCloudExplicit,undefined);
+ assert.equal(calls,beforeAuth+2);
+ console.log('EC3 PASS: protected HTTP cloud capability scoped to explicit session; no cloud request.');
+ console.log('D3/BSH11/A3/BSH12/UW4 PASS: HTTP, routing, Superhandy CLI, local adapter fixture, SQLite persistence, restart, legacy and authorization guards.');
 }finally{await stop();if(fake.listening){fake.closeAllConnections();await new Promise(r=>fake.close(r));}await rm(dir,{recursive:true,force:true});}

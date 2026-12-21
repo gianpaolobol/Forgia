@@ -14,6 +14,8 @@ import {createDurableLocalJobs, prepareLocalLedger} from './durableJobs.ts';
 import {existsSync} from 'node:fs';
 import {prepareCloudState} from './cloudState.ts';
 import {knownRoutingStatus} from './routingFailure.ts';
+import {prepareDurableLocalAuth} from './durableLocalAuth.ts';
+import {explicitCloudPolicy,cloudSessionAllowed} from './explicitCloudPolicy.ts';
 const configs = resolveModelRegistry([
  {id: 'local', prefix: 'OLLAMA', model: process.env.OLLAMA_MODEL ?? ''},
  {id: 'llamacpp', prefix: 'LLAMACPP', model: process.env.LLAMACPP_MODEL ?? ''},
@@ -27,6 +29,8 @@ const sqliteInitialize = process.env.FORGIA_SQLITE_INITIALIZE === '1';
 if (sqliteInitialize && !sqliteLocal) throw Error('Inizializzazione SQLite richiede modalità locale esplicita.');
 if (sqliteLocal && (process.env.FORGIA_PILOT_HOST || process.env.FORGIA_DISABLE_WEB_GATEWAY === '1')) throw Error('SQLite pilota consentito solo sul gateway web loopback.');
 const sqliteDirectory = resolve(dataDirectory,'sqlite-loopback');
+const sqliteAuth = process.env.FORGIA_SQLITE_LOCAL_AUTH === '1';
+if(sqliteAuth&&(!sqliteLocal||sqliteInitialize))throw Error('Autorizzazioni richiedono coda SQLite già migrata.');
 if (!sqliteLocal && existsSync(sqliteDirectory)) throw Error('Archivio SQLite presente: non avviare la vecchia coda JSON. Ripristino offline necessario.');
 const storage = diskStorage(dataDirectory);
 const sqliteCloudState = process.env.FORGIA_SQLITE_CLOUD_STATE === '1';
@@ -35,17 +39,25 @@ if (sqliteCloudInitialize && !sqliteCloudState) throw Error('Inizializzazione qu
 if (sqliteCloudState && (!sqliteLocal || sqliteInitialize)) throw Error('Quota/cache richiede coda SQLite già migrata, senza inizializzazione concorrente.');
 if (!sqliteCloudState && existsSync(resolve(sqliteDirectory,'cloud.sqlite'))) throw Error('Archivio quota/cache presente: mantenere opt-in o ripristinare offline.');
 const localLedger = sqliteLocal ? prepareLocalLedger(sqliteDirectory,await storage.getItem('jobs.v1') ?? '[]',sqliteInitialize) : undefined;
-// Cloud providers remain disabled in SQLite local mode. This prepares the
-// persistent state without enabling any external inference or pilot access.
+const durableAuth = sqliteLocal ? prepareDurableLocalAuth(sqliteDirectory,sqliteAuth) : undefined;
+// Cloud providers remain disabled by default. State initialization alone never enables inference.
 const cloudState = sqliteCloudState ? prepareCloudState(sqliteDirectory,sqliteCloudInitialize,
   sqliteCloudInitialize ? await storage.getItem('gateway.v1') : null) : undefined;
 const gateway = createGateway(storage,{...cloudState,localCooldownLedger:localLedger});
 function configuredProvider(config: typeof configs[number]) {
  return createProvider({...config, fit: parseFit(config.fitRaw ?? process.env[config.prefix + '_FIT'])});
 }
+const cloudConfig=configs.find(c=>c.id==='openrouter');
+const cloudPolicy=explicitCloudPolicy(process.env.FORGIA_SQLITE_OPENROUTER_SESSION,{
+ protectedLedger:!!durableAuth&&!!cloudState&&!sqliteCloudInitialize&&!sqliteInitialize,
+ model:cloudConfig?.model,
+ hasKey:!!cloudConfig?.apiKey?.trim(),
+});
+if(cloudPolicy){if(!cloudConfig)throw Error('OpenRouter non configurato.');configuredProvider(cloudConfig);}
 async function executePlan({idea, provider, consent, context, expectedModel}: import('./durableWorker.ts').DurableInput, backlog: number, session: string, isolated: boolean, signal?: AbortSignal) {
   const scope = isolated ? session : undefined;
-  const available = sqliteLocal ? configs.filter(c => localProvider(c.id)) : configs;
+  const explicitCloud=sqliteLocal&&provider==='openrouter'&&cloudPolicy!==undefined&&scope?.startsWith(cloudPolicy.session+':')===true&&consent===true&&expectedModel===cloudPolicy.model;
+  const available = sqliteLocal ? configs.filter(c => localProvider(c.id)||(explicitCloud&&c.id==='openrouter')) : configs;
   if (provider === 'auto') {
    const providers = available.flatMap(config => {
     try { return [configuredProvider(config)]; } catch { return []; }
@@ -56,7 +68,7 @@ async function executePlan({idea, provider, consent, context, expectedModel}: im
   if (!config) throw Error('Motore non configurato.');
   const selected = configuredProvider(config);
   if(expectedModel!==undefined&&selected.model!==expectedModel)throw Error('Modello locale non corrispondente al pin.');
-  const result = await gateway.plan(idea, selected, sqliteLocal ? false : consent, scope, signal);
+  const result = await gateway.plan(idea, selected, sqliteLocal ? explicitCloud : consent, scope, signal);
   return {...result, routing: {provider: selected.id, model: selected.model, reason: 'Selezione manuale.', skipped: []}};
 }
 function buildJobs(store: typeof storage, isolated: boolean, authorize?: JobAuthorization) {
@@ -64,8 +76,10 @@ function buildJobs(store: typeof storage, isolated: boolean, authorize?: JobAuth
 }
 const durableJobs = localLedger ? createDurableLocalJobs(
  localLedger,
- (input,backlog,session,signal)=>executePlan(input,backlog,session,true,signal),
- (id)=>{const config=configs.find(c=>c.id===id&&localProvider(c.id));try{return config?configuredProvider(config).model:undefined;}catch{return undefined;}},
+ (input,backlog,session,signal)=>executePlan(input,backlog,input.authorizationGrant?`${session}:${input.authorizationGrant}`:session,true,signal),
+ (id)=>{const config=configs.find(c=>c.id===id&&(localProvider(c.id)||(cloudPolicy&&id==='openrouter')));try{return config?configuredProvider(config).model:undefined;}catch{return undefined;}},
+ durableAuth?.active,
+ cloudPolicy,
 ) : undefined;
 const localJobs = durableJobs ?? buildJobs(storage, false);
 const allowed = new Set(['http://localhost:8081', 'http://127.0.0.1:8081']);
@@ -90,11 +104,12 @@ async function handle(req: IncomingMessage, res: ServerResponse, jobs: typeof lo
      return {id: config.id, model: config.model, profile: config.profile, configured: false};
     }
    });
-   res.end(JSON.stringify({mode:'free-only',providers,localDevelopmentOnly:session === undefined,durableLocal:session===undefined&&sqliteLocal,durableModelPin:session===undefined&&sqliteLocal}));return;
+   res.end(JSON.stringify({mode:'free-only',providers,localDevelopmentOnly:jobs===localJobs,durableLocal:jobs===durableJobs,durableModelPin:jobs===durableJobs,durableAuthorizationRequired:jobs===durableJobs&&sqliteAuth,...(jobs===durableJobs&&cloudSessionAllowed(cloudPolicy,session)?{durableCloudExplicit:{provider:'openrouter',model:cloudPolicy!.model}}:{}),...(jobs===durableJobs&&sqliteAuth ? {durableSession:session} : {})}));return;
   }
   if (req.method === 'GET' && req.url === '/jobs/receipt') {
-   if (session !== undefined || !durableJobs || jobs !== durableJobs) return reply(res,404,{error:'Recupero ricevuta non disponibile.'});
-   const receipt = durableJobs.findReceipt(req.headers['x-forgia-session'],req.headers['idempotency-key']);
+   if (!durableJobs || jobs !== durableJobs) return reply(res,404,{error:'Recupero ricevuta non disponibile.'});
+   if(session!==undefined&&req.headers['x-forgia-session']!==undefined&&req.headers['x-forgia-session']!==session)return reply(res,404,{error:'Ricevuta non trovata.'});
+   const receipt = await durableJobs.findReceipt(session??req.headers['x-forgia-session'],req.headers['idempotency-key'],grant);
    return reply(res,receipt ? 200 : 404,receipt ?? {error:'Ricevuta non trovata. Nessun reinvio automatico.'});
   }
   if (req.method === 'GET' && /^\/jobs\/[a-f0-9-]{36}$/.test(req.url ?? '')) {
@@ -115,7 +130,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, jobs: typeof lo
   }
   const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw Error('Richiesta non valida.');
-  if(Object.hasOwn(body,'expectedModel')&&(session!==undefined||!sqliteLocal))return reply(res,400,{error:'Pin modello richiede gateway SQLite loopback.'});
+  if(Object.hasOwn(body,'expectedModel')&&(jobs!==durableJobs))return reply(res,400,{error:'Pin modello richiede gateway SQLite loopback.'});
+  if(durableAuth&&jobs===durableJobs&&body.session!==undefined&&body.session!==session)return reply(res,403,{error:'Sessione non autorizzata.'});
   const requestKey = req.headers['idempotency-key'];
   if (session && (typeof requestKey !== 'string' || !/^[!-~]{1,900}:p[a-z0-9]{1,99}$/.test(requestKey))) {
    return reply(res, 400, {error: 'Identificativo della richiesta non valido.'});
@@ -161,11 +177,25 @@ if (process.env.FORGIA_DISABLE_WEB_GATEWAY !== '1') createServer((req, res) => {
  res.setHeader('Vary', 'Origin');
  if (req.method === 'OPTIONS') {
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST');
-  res.setHeader('Access-Control-Allow-Headers', sqliteLocal ? 'Content-Type, Idempotency-Key, X-Forgia-Session' : 'Content-Type, Idempotency-Key');
+  res.setHeader('Access-Control-Allow-Headers', sqliteLocal ? 'Content-Type, Idempotency-Key, X-Forgia-Session, Authorization, X-Forgia-Require-Auth' : 'Content-Type, Idempotency-Key');
   res.writeHead(204).end();
   return;
  }
- void handle(req, res, localJobs);
+ if(req.headers['x-forgia-require-auth']!==undefined && (!durableAuth || req.headers['x-forgia-require-auth']!=='1')){
+  res.setHeader('Cache-Control','no-store');
+  res.setHeader('Content-Type','application/json');
+  return reply(res,403,{error:'Modalità locale protetta richiesta.'});
+ }
+ if(durableAuth){
+  res.setHeader('Cache-Control','no-store');
+  res.setHeader('Content-Type','application/json');
+  res.setHeader('X-Content-Type-Options','nosniff');
+  let identity:ReturnType<typeof durableAuth.identity>;
+  try{identity=durableAuth.identity(req.headers.authorization);}
+  catch{return reply(res,503,{error:'Accesso locale temporaneamente indisponibile.'});}
+  if(!identity)return reply(res,401,{error:'Autorizzazione locale richiesta.'});
+  void handle(req,res,localJobs,identity.session,identity.grant);
+ }else void handle(req, res, localJobs);
 }).listen(8787, '127.0.0.1', () => {
  durableJobs?.start();
  console.log('Gateway gratuito di sviluppo: http://127.0.0.1:8787.');
